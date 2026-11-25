@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <script>
+        (function() {
+            try {
+                var dm = localStorage.getItem('darkModeEnabled');
+                if (dm === null || dm === 'true') {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                }
+            } catch(e) {}
+        })();
+    </script>
+    <link rel="stylesheet" href="style_v5.css?v=468">
+    <link rel="preconnect" href="https://huggingface.co" crossorigin>
+    <link rel="dns-prefetch" href="https://huggingface.co">
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+</head>
+
+<body>
+    <!-- App Loading Screen -->
+    <div id="loading">
+        <div class="versefeed-loader">
+            <span class="loader-word">VerseFeed</span>
+        </div>
+    </div>
+
+
+
+    
+    <!-- Waveform Canvas -->
+    <canvas id="waveform-canvas"></canvas>
+
+    <div id="top-nav-menu">
+        <button class="nav-icon" id="nav-feed" onclick="goTo('verse-feed', true)" aria-label="Feed">
+            <!-- Home icon: clean house shape, no door -->
+            <svg id="icon-feed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="nav-svg">
+                <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
+        </button>
+        <button class="nav-icon" id="nav-books" onclick="goTo('read-books')" aria-label="Books">
+            <svg id="icon-books" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="nav-svg">
+                <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/>
+                <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>
+            </svg>
+        </button>
+        <button id="speak-general" class="nav-icon speak-btn play main-play-btn" onclick="handlePillPlay(event)" aria-label="Play Action">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="22" height="22" class="speak-svg">
+                <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+        </button>
+        <button class="nav-icon" id="nav-saved" onclick="goTo('saved-verses')" aria-label="Saved">
+            <svg id="icon-saved" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="nav-svg">
+                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            </svg>
+        </button>
+        <button class="nav-icon" id="nav-settings" onclick="goTo('settings')" aria-label="Settings">
+            <svg id="icon-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="nav-svg">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+        </button>
+    </div>
+    <div id="onboarding" class="app-section">
+        <!-- Screen 1: Welcome / Auth Selection -->
+        <div id="onboard-welcome" style="display: flex; flex-direction: column; gap: 20px; align-items: center; justify-content: center; height: 100%; text-align: center; padding: 20px; box-sizing: border-box; max-width: 500px; margin: 0 auto;">
+            <h2 style="font-size: 2.2rem; margin: 0; color: var(--accent); font-family: var(--font-main);">Spiritual Wisdom</h2>
+            <p style="font-size: 1.0rem; opacity: 0.8; max-width: 320px; line-height: 1.5; margin: 0;">Access scriptures, curated ambient tracks, and personalized daily verses.</p>
+            <div style="display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 300px; margin-top: 15px;">
+                <div id="google-signin-btn-container" style="display: flex; justify-content: center; width: 100%;">
+                    <button onclick="signInWithGoogle()" style="display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 50px; border-radius: 25px; border: 1px solid var(--glass-border); background: var(--card-bg); color: var(--text-color); font-weight: 500; font-size: 1rem; cursor: pointer; font-family: inherit; transition: transform 0.2s ease; box-shadow: 0 4px 15px rgba(0,0,0,0.15);">
+                        <svg viewBox="0 0 24 24" width="20" height="20">
+                            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+                            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+                        </svg>
+                        <span>Sign in with Google</span>
+                    </button>
+                </div>
+                <button onclick="continueAsGuest()" style="background: transparent; color: var(--text-color); border: 1px solid var(--glass-border); height: 50px; border-radius: 25px; cursor: pointer; font-weight: 500; font-size: 1rem; width: 100%; font-family: inherit; transition: transform 0.2s ease;">
+                    Continue as Guest
+                </button>
+            </div>
+        </div>
+
+
+    </div>
+    <div id="verse-feed" class="app-section active-section">
+        <div class="section-spacer"></div>
+        <div class="feed-stage" id="feed-stage">
+        </div>
+        <div id="feed-empty-state" class="hidden"></div>
+    </div>
+    <div id="read-books" class="app-section">
+        <div id="book-layer-backdrop" class="book-layer-backdrop"></div>
+        <div id="library-home">
+            <div class="section-spacer"></div>
+            <div id="rel-list"></div>
+        </div>
+        <div id="book-list-view" class="hidden">
+            <div class="section-spacer"></div>
+            <div id="book-list"></div>
+            <div id="library-search" style="position: relative;">
+                <input id="lib-search-input" type="text" placeholder="" autocomplete="off"
+                    oninput="debouncedPerformLibSearch()" style="padding-right: 45px;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position: absolute; right: 18px; top: 26px; width: 22px; height: 22px; color: var(--text-color); opacity: 0.5; pointer-events: none;">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <div id="lib-search-results"></div>
+            </div>
+        </div>
+        <div id="sub-book-list-view" class="hidden">
+            <div class="section-spacer"></div>
+            <div id="sub-book-list"></div>
+        </div>
+        <div id="book-content-view" class="hidden">
+            <!-- Horizontal chapter scroll wheel -->
+            <div id="chapter-scroll-wheel-container">
+                <div id="chapter-scroll-wheel"></div>
+            </div>
+            <div id="book-content-text"></div>
+        </div>
+    </div>
+    <div id="saved-verses" class="app-section">
+        <div class="section-spacer"></div>
+        <div id="saved-list"></div>
+    </div>
+    <div id="settings" class="app-section">
+        <div class="section-spacer"></div>
+        <div id="settings-content">
+            <!-- Unified Settings Wrapper -->
+            <div style="width: 90%; max-width: 800px; margin: 0 auto;">
+                
+                <!-- Unified User / Subscription Section -->
+                <div id="settings-user-row" style="display: flex; gap: 15px; width: calc(100% - 2px); margin: 20px auto 40px 2px; align-items: center;">
+                    <!-- Premium button -->
+                    <button id="user-premium-btn" onclick="openPremiumModal()" class="premium-gradient-btn" style="height: 50px;">
+                        Premium
+                    </button>
+                       <!-- Login / Profile disc button -->
+                    <button id="user-google-btn" onclick="toggleGoogleAuth()" title="Account / Sign In" style="position: relative; overflow: hidden; width: 50px; height: 50px; border-radius: 50%; background: var(--card-bg); border: 1px solid var(--glass-border); display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform 0.2s ease; flex-shrink: 0; padding: 0; color: var(--text-color); font-family: inherit;">
+                        <img id="google-avatar-img" class="hidden" referrerpolicy="no-referrer" onerror="this.classList.add('hidden'); this.style.display='none'; const t=document.getElementById('google-avatar-text'); if(t){t.classList.remove('hidden'); t.style.display='flex';}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: none;" />
+                        <svg id="google-icon-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+                            <polyline points="10 17 15 12 10 7"></polyline>
+                            <line x1="15" y1="12" x2="3" y2="12"></line>
+                        </svg>
+                        <span id="google-avatar-text" class="hidden" style="display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-weight: 600; font-size: 1.25rem; color: var(--text-color); user-select: none;"></span>
+                    </button>
+                </div>
+                
+                <div class="settings-unified-bar" style="width: 100%; max-width: none; margin: 0 auto 20px auto;">
+<!-- Left controls (Music) -->
+<div class="bar-left-controls" id="settings-music-controls" style="justify-self: center; display: flex; flex-direction: column; gap: 15px; align-items: center; justify-content: center;">
+                    <div style="display: flex; align-items: center; justify-content: center; gap: 15px;">
+                        <button class="music-nav-btn" onclick="prevTrack()">
+                            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polygon points="19 20 9 12 19 4 19 20"></polygon>
+                                <line x1="5" y1="19" x2="5" y2="5"></line>
+                            </svg>
+                        </button>
+                        <button id="music-toggle" class="music-toggle-btn" onclick="toggleMusic()">
+                            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M9 18V5l12-2v13"></path>
+                                <circle cx="6" cy="18" r="3"></circle>
+                                <circle cx="18" cy="16" r="3"></circle>
+                            </svg>
+                        </button>
+                        <button class="music-nav-btn" onclick="nextTrack()">
+                            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                                <line x1="19" y1="5" x2="19" y2="19"></line>
+                            </svg>
+                        </button>
+                    </div>
+                    <div style="width: 135px; display: flex; align-items: center; justify-content: center;">
+                        <input type="range" id="music-volume-slider" min="0" max="1" step="0.01" value="0.6" class="custom-slider" oninput="updateMusicVolume()" title="60%" style="width: 100%;">
+                    </div>
+                </div>
+
+                <!-- Separator Line -->
+<div style="justify-self: center; width: 1px; height: 80px; background-color: var(--glass-border); margin: 0;"></div>
+                
+                <!-- Right controls (Voice) -->
+<div class="bar-right-controls" style="justify-self: center; padding-left: 15px; display: flex; align-items: center; justify-content: center; gap: 1px;">
+                    <div style="display: flex; align-items: center; gap: 15px;">
+                        <button id="tts-source-toggle" class="circle-btn" onclick="toggleTTSSource()" data-tooltip="Source: When enabled, the voice will announce the book name." aria-label="Toggle Source" style="flex-shrink: 0;">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                                <path d="M7 9.5 C7 6 9 3 12 3 C15 3 17 6 17 9.5 C17 13 15 16 12 16 H11 C11 19 13 21 15 21 V23.5 C10 23.5 7 20 7 9.5 Z" />
+                            </svg>
+                        </button>
+                        <button id="tts-random-toggle" class="circle-btn" onclick="toggleTTSRandom()" data-tooltip="Random: Randomly picks a new voice for each feed card." aria-label="Toggle Random Voice" style="flex-shrink: 0;">
+                            <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="2">
+                                <polyline points="16 3 21 3 21 8"></polyline>
+                                <line x1="4" y1="20" x2="21" y2="3"></line>
+                                <polyline points="21 16 21 21 16 21"></polyline>
+                                <line x1="15" y1="15" x2="21" y2="21"></line>
+                                <line x1="4" y1="4" x2="9" y2="9"></line>
+                            </svg>
+                        </button>
+                    </div>
+                    <div id="voice-scroll-wheel-container" style="display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                        <div id="voice-scroll-wheel"></div>
+                    </div>
+                </div>
+            </div>
+            <audio id="audio" preload="none"></audio>
+            <div id="global-religion-toggles">
+                <button class="global-rel-btn" data-religion="Christianity" onclick="toggleGlobalReligion('Christianity')">Christianity</button>
+                <button class="global-rel-btn" data-religion="Islam" onclick="toggleGlobalReligion('Islam')">Islam</button>
+                <button class="global-rel-btn" data-religion="Hinduism" onclick="toggleGlobalReligion('Hinduism')">Hinduism</button>
+                <button class="global-rel-btn" data-religion="Sikhism" onclick="toggleGlobalReligion('Sikhism')">Sikhism</button>
+                <button class="global-rel-btn" data-religion="Buddhism" onclick="toggleGlobalReligion('Buddhism')">Buddhism</button>
+                <button class="global-rel-btn" data-religion="Judaism" onclick="toggleGlobalReligion('Judaism')">Judaism</button>
+                <button class="global-rel-btn active" data-religion="Philosophy" onclick="toggleGlobalReligion('Philosophy')">Philosophy</button>
+                <button id="language-toggle-btn" class="global-rel-btn" onclick="openLanguageModal()" aria-label="Choose Language" style="opacity: 1;">
+                    <span id="settings-current-lang-label">English</span>
+                </button>
+                <button id="dark-mode-toggle" class="global-rel-btn" aria-label="Toggle Dark Mode" style="opacity: 1;">
+                    <svg id="dark-mode-icon-svg" style="width:22px;height:22px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                </button>
+            </div>
+
+        <div style="display: flex; justify-content: center; align-items: center; gap: 14px; margin: 24px auto 10px auto; font-size: 0.82rem;">
+            <a id="link-privacy-policy" href="https://utshow327.github.io/verse-feed/privacy.html" target="_blank" rel="noopener noreferrer" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500;">Privacy Policy</a>
+            <span style="opacity: 0.35;">•</span>
+            <a id="link-terms-service" href="https://utshow327.github.io/verse-feed/terms.html" target="_blank" rel="noopener noreferrer" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500;">Terms of Service</a>
+            <span style="opacity: 0.35;">•</span>
+            <span id="link-credits-modal" onclick="openCreditsModal()" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500; cursor: pointer;">Credits</span>
+        </div>
+        </div> <!-- Closes the 90% width container -->
+    </div> <!-- Closes #settings-content -->
+</div> <!-- Closes #settings -->
+
+    <!-- Language Selection Modal -->
+    <div id="language-modal" class="modal-overlay hidden" onclick="closeLanguageModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()" style="width: 90%; max-width: 360px; max-height: 82vh; display: flex; flex-direction: column; padding: 22px 18px; border-radius: 24px; box-sizing: border-box; background: var(--card-bg); border: 1px solid var(--glass-border); box-shadow: var(--glass-shadow);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding: 0 4px;">
+                <h3 style="margin: 0; font-size: 1.25rem; font-family: var(--font-main); color: var(--text-color); font-weight: 600;">Choose Language</h3>
+                <button onclick="closeLanguageModal(event)" style="background: none; border: none; color: var(--text-color); cursor: pointer; opacity: 0.6; line-height: 1; padding: 4px; display: flex; align-items: center; justify-content: center;" aria-label="Close">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                </button>
+            </div>
+            <div style="position: relative; margin-bottom: 12px;">
+                <input type="text" id="lang-search-input" oninput="filterLanguages(this.value)" placeholder="Search language..." style="width: 100%; padding: 11px 14px; border-radius: 14px; border: 1px solid var(--glass-border); background: rgba(255,255,255,0.05); color: var(--text-color); font-size: 0.95rem; font-family: inherit; box-sizing: border-box; outline: none;" />
+            </div>
+            <div id="language-list-container" style="overflow-y: auto; display: flex; flex-direction: column; gap: 8px; flex-grow: 1; padding-right: 4px; max-height: 52vh;">
+                <!-- Dynamically populated -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Credits Modal -->
+    <div id="credits-modal" class="modal-overlay hidden" onclick="closeCreditsModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()">
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 8px; font-size: 0.92rem; line-height: 1.5;">
+                <p style="margin: 0;"><strong>Christianity:</strong> World English Bible (Public Domain)</p>
+                <p style="margin: 0;"><strong>Islam:</strong> Fawaz Ahmed (GitHub open dataset)</p>
+                <p style="margin: 0;"><strong>Hinduism:</strong> BhavyKhatri & Sacred-Texts Archives</p>
+                <p style="margin: 0;"><strong>Sikhism:</strong> Shabad OS / OpenGurbani (MIT)</p>
+                <p style="margin: 0;"><strong>Judaism:</strong> Sefaria Open API</p>
+                <p style="margin: 0;"><strong>Buddhism:</strong> Ven. Acharya Buddharakkhita (Dhammapada)</p>
+                <p style="margin: 0;"><strong>Philosophy:</strong> Classical Stoic & Philosophical Works (Public Domain)</p>
+                <p style="margin: 0;"><strong>Text-to-Speech:</strong> Piper TTS (Neural VITS / WebAssembly)</p>
+                <p style="margin: 0;"><strong>Audio:</strong> Royalty-Free Ambient Compositions</p>
+                <hr style="border: 0; border-top: 1px solid var(--glass-border); margin: 10px 0;">
+                <p style="font-size: 0.8em; opacity: 0.7; text-align: center; margin: 0;">VerseFeed • Open Source Credits & Attributions</p>
+            </div>
+        </div>
+    </div>
+
+
+
+    <!-- Info Modal -->
+    <div id="global-tooltip" class="tooltip hidden"></div>
+
+    <!-- Global Toast for Notifications and Undo actions -->
+    <div id="global-toast" class="toast-container">
+        <span class="toast-message" id="toast-message"></span>
+        <button class="toast-action-btn" id="toast-action-btn"></button>
+        <div class="toast-progress" id="toast-progress"></div>
+    </div>
+
+    <!-- Verse Explanation Modal -->
+    <div id="verse-explanation-modal" class="modal-overlay hidden" onclick="closeVerseExplanationModal(event)">
+        <div class="modal-content explanation-modal-content" onclick="event.stopPropagation()">
+
+            <div class="explanation-modal-body">
+                <div id="explanation-context-block" class="explanation-block hidden">
+                    <div id="explanation-context-label" class="explanation-label">Context</div>
+                    <div id="explanation-context-text" class="explanation-text"></div>
+                </div>
+                <div id="explanation-meaning-block" class="explanation-block">
+                    <div id="explanation-meaning-label" class="explanation-label">Meaning</div>
+                    <div id="explanation-meaning-text" class="explanation-text"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Information Reward Ad Modal -->
+    <div id="info-reward-modal" class="modal-overlay hidden" onclick="closeInfoRewardModal(event)">
+        <div class="modal-content info-reward-modal-content" onclick="event.stopPropagation()">
+            <h3 class="info-reward-title">Information</h3>
+            <p class="info-reward-desc">Watch a short ad to unlock.</p>
+            <div class="info-reward-actions">
+                <button class="info-reward-watch-btn" onclick="handleWatchAdForInfo()">Watch Ad</button>
+                <button class="info-reward-premium-btn" onclick="handleInfoGoPremium()">Go Premium</button>
+            </div>
+            <button class="info-reward-close-btn" onclick="closeInfoRewardModal()">Cancel</button>
+        </div>
+    </div>
+
+    <!-- Album Selection Modal -->
+    <div id="album-modal" class="modal-overlay hidden" onclick="closeAlbumModal(event)">
+        <div class="modal-content" style="max-width: 260px; padding: 18px; text-align: center; border-radius: 20px;" onclick="event.stopPropagation()">
+            <div id="album-grid" style="display:flex; flex-direction:column; gap:8px; max-height: 50vh; overflow-y: auto;"></div>
+        </div>
+    </div>
+    <!-- Add Folder Modal -->
+    <div id="create-bookmark-modal" class="modal-overlay hidden" onclick="closeCreateBookmarkModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()">
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
+                <input type="text" id="create-album-name" onkeydown="if(event.key === 'Enter'){ submitCreateAlbum(); return false; }" placeholder="Folder Name" autocomplete="off" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--glass-border); background:var(--card-bg); color:var(--text-color); font-family:inherit;">
+                <button class="album-create-btn" style="width: 100%;" onclick="submitCreateAlbum()">Create Folder</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Rename Album Modal -->
+    <div id="rename-modal" class="modal-overlay hidden" onclick="closeRenameModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()">
+            <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
+                <input type="text" id="rename-album-input" placeholder="New Name" autocomplete="off" onkeydown="if(event.key==='Enter') submitRenameAlbum()" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--glass-border); background:var(--card-bg); color:var(--text-color); font-family:inherit;">
+                <button class="album-create-btn" onclick="submitRenameAlbum()">Rename</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Email Auth Modal (Sign In / Sign Up) -->
+    <div id="email-auth-modal" class="modal-overlay hidden" onclick="closeEmailAuthModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()" style="width: 90%; max-width: 360px; max-height: 90vh; overflow-y: auto; padding: 22px; border-radius: 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px;">
+            <!-- Tabs -->
+            <div style="display: flex; background: rgba(255,255,255,0.06); border-radius: 12px; padding: 3px; border: 1px solid var(--glass-border); box-sizing: border-box; flex-shrink: 0; height: 38px;">
+                <button id="auth-tab-signin" class="auth-tab-btn active" onclick="switchAuthTab('signin')">Sign In</button>
+                <button id="auth-tab-signup" class="auth-tab-btn" onclick="switchAuthTab('signup')">Sign Up</button>
+            </div>
+
+            <!-- Form Container -->
+            <form id="auth-form" onsubmit="event.preventDefault(); submitAuthForm();" style="display: flex; flex-direction: column; gap: 10px;">
+                <div id="auth-name-container" style="display: none; flex-direction: column; gap: 4px;">
+                    <label style="font-size: 0.75rem; opacity: 0.7; text-align: left; padding-left: 2px; margin: 0; color: var(--text-color);">Full Name</label>
+                    <input type="text" id="auth-name" placeholder="" autocomplete="name" style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--glass-border); background: var(--card-bg); color: var(--text-color); font-family: inherit; box-sizing: border-box;">
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 4px;">
+                    <label style="font-size: 0.75rem; opacity: 0.7; text-align: left; padding-left: 2px; margin: 0; color: var(--text-color);">Email Address</label>
+                    <input type="email" id="auth-email" placeholder="" autocomplete="email" style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--glass-border); background: var(--card-bg); color: var(--text-color); font-family: inherit; box-sizing: border-box;">
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 4px;">
+                    <label style="font-size: 0.75rem; opacity: 0.7; text-align: left; padding-left: 2px; margin: 0; color: var(--text-color);">Password</label>
+                    <input type="password" id="auth-password" placeholder="" autocomplete="current-password" style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--glass-border); background: var(--card-bg); color: var(--text-color); font-family: inherit; box-sizing: border-box;">
+                    <div id="auth-forgot-password-container" style="text-align: right; margin-top: 2px;">
+                        <span onclick="resetPassword()" style="font-size: 0.75rem; color: var(--accent); cursor: pointer; text-decoration: underline;">Forgot Password?</span>
+                    </div>
+                </div>
+
+                <div id="auth-confirm-container" style="display: none; flex-direction: column; gap: 4px;">
+                    <label style="font-size: 0.75rem; opacity: 0.7; text-align: left; padding-left: 2px; margin: 0; color: var(--text-color);">Confirm Password</label>
+                    <input type="password" id="auth-confirm-password" placeholder="" autocomplete="new-password" style="width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--glass-border); background: var(--card-bg); color: var(--text-color); font-family: inherit; box-sizing: border-box;">
+                </div>
+
+                <div id="auth-error-msg" style="color: var(--accent); opacity: 0.9; font-size: 0.78rem; min-height: 14px; text-align: center;"></div>
+
+                <button type="submit" id="auth-submit-btn" style="width: 100%; height: 42px; border-radius: 21px; border: none; background: var(--accent); color: var(--bg-grad-1); font-weight: 700; font-size: 0.95rem; cursor: pointer; font-family: inherit; margin-top: 4px; transition: transform 0.2s ease, opacity 0.2s ease;">Sign In</button>
+            </form>
+
+            <!-- Google Container -->
+            <div id="auth-google-container" style="display: flex; flex-direction: column; width: 100%; gap: 10px;">
+                <div style="display: flex; align-items: center; justify-content: center; gap: 10px; opacity: 0.4;">
+                    <div style="flex: 1; height: 1px; background: var(--text-color);"></div>
+                    <span style="font-size: 0.75rem; color: var(--text-color); font-weight: 500;">OR</span>
+                    <div style="flex: 1; height: 1px; background: var(--text-color);"></div>
+                </div>
+                <button onclick="signInWithGoogle()" style="display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 42px; border-radius: 21px; border: 1px solid var(--glass-border); background: var(--card-bg); color: var(--text-color); font-weight: 600; font-size: 0.88rem; cursor: pointer; font-family: inherit; transition: background 0.2s ease;">
+                    <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+                    Continue with Google
+                </button>
+                <p style="font-size: 0.72rem; opacity: 0.55; text-align: center; margin: 2px 0 0 0; color: var(--text-color); line-height: 1.35;">
+                    By continuing, you agree to our 
+                    <a href="https://utshow327.github.io/verse-feed/terms.html" target="_blank" rel="noopener noreferrer" style="color: var(--accent); text-decoration: underline;">Terms</a> & 
+                    <a href="https://utshow327.github.io/verse-feed/privacy.html" target="_blank" rel="noopener noreferrer" style="color: var(--accent); text-decoration: underline;">Privacy Policy</a>.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Email Verification Modal -->
+    <div id="email-verify-modal" class="modal-overlay hidden" onclick="closeEmailVerifyModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 320px; text-align: center; padding: 22px 18px;">
+            <div style="display: flex; flex-direction: column; align-items: center; gap: 8px;">
+                <h3 id="verify-modal-title" style="margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--text-color); letter-spacing: 0.2px;">Verify Email</h3>
+                <p id="verify-modal-desc" style="margin: 0; font-size: 0.88rem; opacity: 0.85; color: var(--text-color); line-height: 1.4;">
+                    Check your email to verify.
+                </p>
+                <div style="display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 0.78rem; opacity: 0.75; color: var(--text-color); margin: 2px 0;">
+                    <span class="verify-pulse-dot"></span>
+                    <span>Waiting for verification...</span>
+                </div>
+                <p style="margin: 2px 0 0 0; font-size: 0.75rem; opacity: 0.55; color: var(--text-color); line-height: 1.35;">Can take up to a minute. Check spam folder too.</p>
+                <div id="verify-error-msg" style="color: var(--accent); opacity: 0.9; font-size: 0.82rem; min-height: 0px; font-weight: 500;"></div>
+                <div style="display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 6px;">
+                    <button id="resend-verify-btn" onclick="resendVerificationEmail()" style="width: 100%; height: 42px; border-radius: 21px; border: 1px solid var(--glass-border); background: var(--card-bg); color: var(--text-color); font-weight: 600; font-size: 0.92rem; cursor: pointer; font-family: inherit; transition: all 0.2s ease;">
+                        Resend (3:00)
+                    </button>
+                    <button id="dismiss-verify-btn" onclick="closeEmailVerifyModal()" style="width: 100%; height: 36px; border-radius: 18px; border: 1px solid transparent; background: transparent; color: var(--text-color); font-weight: 500; font-size: 0.85rem; cursor: pointer; font-family: inherit; opacity: 0.7;">
+                        Dismiss
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- User Profile Modal (Sign Out & Delete Account) -->
+    <div id="user-profile-modal" class="modal-overlay hidden" onclick="closeUserProfileModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 380px; text-align: center; padding: 26px 22px;">
+            <div style="display: flex; flex-direction: column; align-items: center;">
+                <div id="user-modal-avatar-container" style="position: relative; width: 72px; height: 72px; border-radius: 50%; border: 2px solid var(--glass-border); overflow: hidden; background: var(--card-bg); display: flex; align-items: center; justify-content: center; margin: 0 auto; box-shadow: 0 4px 20px rgba(0,0,0,0.2);">
+                    <img id="user-modal-avatar-img" referrerpolicy="no-referrer" onerror="this.style.display='none'; const t=document.getElementById('user-modal-avatar-text'); if(t) t.style.display='flex';" style="width: 100%; height: 100%; object-fit: cover; display: none;" />
+                    <span id="user-modal-avatar-text" style="display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 2rem; font-weight: 600; color: var(--accent); user-select: none;"></span>
+                </div>
+                <div id="user-modal-info-wrap" style="margin-top: 12px; margin-bottom: 24px;">
+                    <h3 id="user-modal-name" onclick="enableNameEditMode()" title="Click to edit name" style="margin: 0 0 4px 0; font-size: 1.2rem; font-family: var(--font-main); color: var(--text-color); cursor: pointer; display: inline-block; padding: 2px 8px; border-radius: 6px; transition: background 0.2s ease;"></h3>
+                    <p id="user-modal-email" style="margin: 0; font-size: 0.85rem; opacity: 0.7; color: var(--text-color);"></p>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 10px; width: 100%;">
+                    <div id="user-modal-guest-actions" style="display: none; flex-direction: column; gap: 10px; width: 100%;">
+                        <button id="account-signin-btn" onclick="closeUserProfileModal(); openEmailAuthModal('signin');" class="modal-action-btn">
+                            Sign In / Sign Up
+                        </button>
+                    </div>
+                    <button id="account-daily-notif-btn" class="modal-action-btn" onclick="toggleDailyVerseNotification()">
+                        Notification
+                    </button>
+                    <button id="account-voice-explanation-btn" class="modal-action-btn" onclick="toggleVoiceExplanation()">
+                        Voice Info
+                    </button>
+                    <div id="user-modal-signed-in-actions" style="display: flex; flex-direction: column; gap: 10px; width: 100%;">
+                        <button id="account-sign-out-btn" onclick="confirmSignOut()" class="modal-action-btn">
+                            Sign Out
+                        </button>
+                        <button onclick="handleDeleteProfileBtnClick()" class="modal-action-danger-btn">
+                            Delete Account
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delete Account Confirmation Modal -->
+    <div id="delete-account-confirm-modal" class="modal-overlay hidden" onclick="closeDeleteAccountModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 340px; text-align: center; padding: 26px 20px;">
+            <div style="display: flex; flex-direction: column; align-items: center; gap: 14px;">
+                <h3 style="margin: 0; font-size: 1.25rem; font-family: var(--font-main); color: var(--text-color); font-weight: 700;">Delete Account</h3>
+                <p style="margin: 0; font-size: 0.88rem; opacity: 0.8; color: var(--text-color); line-height: 1.5;">
+                    Are you sure? All your saved verses, folders, and preferences will be permanently deleted.
+                </p>
+                <div style="display: flex; flex-direction: column; gap: 10px; width: 100%; margin-top: 6px;">
+                    <button onclick="handleDeleteConfirmBtnClick()" class="modal-action-danger-btn">
+                        Delete Account
+                    </button>
+                    <button onclick="closeDeleteAccountModal()" class="modal-action-btn">
+                        Cancel
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- Premium Paywall Modal -->
+    <div id="premium-modal" class="modal-overlay hidden" onclick="closePremiumModal()">
+        <div class="modal-content premium-paywall" onclick="event.stopPropagation()">
+            <div class="premium-modal-inner">
+                <h2 class="premium-title">Premium</h2>
+                <div class="premium-features-list">
+                    <div class="premium-feature-row">
+                        <span>AD Free</span>
+                    </div>
+                    <div class="premium-feature-row">
+                        <span>Unlimited Verse Information</span>
+                    </div>
+                    <div class="premium-feature-row">
+                        <span>All HD Offline Voices</span>
+                    </div>
+                    <div class="premium-feature-row">
+                        <span>Unlimited Folders 30 Char</span>
+                    </div>
+                    <div class="premium-feature-row">
+                        <span>Source Narration</span>
+                    </div>
+                    <div class="premium-feature-row">
+                        <span>Ambient Audio Controls</span>
+                    </div>
+                    <div class="premium-feature-row">
+                        <span>Random Voice Rotation</span>
+                    </div>
+                </div>
+                <div id="premium-packages" style="display: flex; flex-direction: column; gap: 10px; width: 100%;">
+                    <!-- Packages will be injected here via JS -->
+                </div>
+                <button class="premium-buy-pill" onclick="handlePremiumSubscribeClick()">
+                    <span class="premium-buy-pill-text">Get Annual</span>
+                </button>
+            </div>
+        </div>
+    </div>
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function(registrations) {
+                for(let registration of registrations) {
+                    registration.unregister();
+                }
+            });
+        }
+    </script>
+    <div id="radial-overlay" class="radial-overlay"></div>
+    <script src="libs/localforage.min.js"></script>
+    <script src="libs/html2canvas.min.js"></script>
+    <script src="script_v14.js?v=608"></script>
+
+
+
+</body>
+</html>

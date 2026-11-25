@@ -1,0 +1,25 @@
+node_modules/
+jdk21/
+.idea/
+*.log
+*.aab
+*.apk
+android/app/build/
+android/build/
+
+*.gguf
+*.mp4
+*.webm
+.env
+.env.*
+__pycache__/
+*.pyc
+.all_completed
+
+# Security: never commit these
+*.jks
+*.keystore
+google-services.json
+local.properties
+key.properties
+MARKETING_PLAN.md

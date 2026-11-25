@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Email Verified - VerseFeed</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: #0d0f18;
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 24px;
+        }
+        .card {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 24px;
+            padding: 36px 24px;
+            text-align: center;
+            max-width: 380px;
+            width: 100%;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+            backdrop-filter: blur(12px);
+        }
+        .icon-circle {
+            width: 72px;
+            height: 72px;
+            background: rgba(212, 175, 55, 0.15);
+            border: 2px solid #d4af37;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 20px;
+        }
+        .icon-circle svg {
+            width: 36px;
+            height: 36px;
+            stroke: #d4af37;
+        }
+        h2 {
+            font-size: 1.4rem;
+            margin-bottom: 8px;
+            font-weight: 700;
+        }
+        p {
+            font-size: 0.95rem;
+            opacity: 0.8;
+            line-height: 1.5;
+            margin-bottom: 24px;
+        }
+        .open-btn {
+            display: inline-block;
+            width: 100%;
+            padding: 14px 20px;
+            background: #d4af37;
+            color: #0d0f18;
+            font-weight: 700;
+            font-size: 1rem;
+            border-radius: 28px;
+            text-decoration: none;
+            transition: transform 0.2s, opacity 0.2s;
+        }
+        .open-btn:active {
+            transform: scale(0.98);
+        }
+    </style>
+    <script>
+        function openVerseFeedApp() {
+            // Launch the VerseFeed Android app via intent
+            window.location.href = "intent://verified#Intent;scheme=versefeed;package=com.verse.feed;end";
+            // Fallback to custom URI scheme
+            setTimeout(function() {
+                window.location.href = "versefeed://verified";
+            }, 600);
+        }
+        window.onload = function() {
+            openVerseFeedApp();
+        };
+    </script>
+</head>
+<body>
+    <div class="card">
+        <div class="icon-circle">
+            <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+        </div>
+        <h2>Email Verified!</h2>
+        <p>Your account is ready. Returning to the VerseFeed app...</p>
+        <a class="open-btn" href="javascript:void(0)" onclick="openVerseFeedApp()">Open VerseFeed App</a>
+    </div>
+</body>
+</html>

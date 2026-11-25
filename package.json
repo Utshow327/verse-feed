@@ -1,0 +1,28 @@
+{
+  "name": "religion-app",
+  "version": "1.0.0",
+  "main": "build.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "@capacitor-community/admob": "^8.0.0",
+    "@capacitor-firebase/authentication": "^8.4.0",
+    "@capacitor/android": "^8.4.1",
+    "@capacitor/cli": "^8.4.1",
+    "@capacitor/core": "^8.4.1",
+    "@capacitor/filesystem": "^8.1.2",
+    "@capacitor/local-notifications": "^8.0.0",
+    "@capacitor/share": "^8.0.1",
+    "@capawesome/capacitor-app-update": "^8.0.3",
+    "@revenuecat/purchases-capacitor": "^13.2.5",
+    "world-english-bible": "^1.0.1"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.4"
+  }
+}
