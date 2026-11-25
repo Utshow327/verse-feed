@@ -5,4 +5,6 @@
     <string name="package_name">com.verse.feed</string>
     <string name="custom_url_scheme">com.verse.feed</string>
     <string name="default_web_client_id">131330287162-p1k2ar5u020tqb0n19i4jppk9oqarr2f.apps.googleusercontent.com</string>
+    <string name="facebook_app_id">2251841002214773</string>
+    <string name="facebook_client_token">0c802ee1ff08e940d166629aa4f22eb7</string>
 </resources>

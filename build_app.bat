@@ -1,5 +1,5 @@
 @echo off
-set JAVA_HOME=C:\Users\ASUS\Desktop\religion app\jdk21\jdk-21.0.4+7
+set "JAVA_HOME=%~dp0jdk21\jdk-21.0.4+7"
 cd /d "%~dp0"
 node build.js
 call npx cap copy android

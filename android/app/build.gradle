@@ -13,8 +13,8 @@ android {
         applicationId "com.verse.feed"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 382
-        versionName "3.9.202"
+        versionCode 383
+        versionName "3.9.203"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -67,6 +67,8 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     implementation project(':capacitor-cordova-android-plugins')
     implementation "com.google.android.gms:play-services-ads:23.6.0"
+    implementation "com.facebook.android:facebook-core:19.0.1"
+    implementation "com.android.installreferrer:installreferrer:2.2"
 }
 
 apply from: 'capacitor.build.gradle'

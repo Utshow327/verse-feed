@@ -49,3 +49,5 @@
 }
 -keep class com.android.billingclient.** { *; }
 -keep class com.google.android.gms.internal.play_billing.** { *; }
+-keep class com.facebook.** { *; }
+-keep class com.android.installreferrer.** { *; }
