@@ -38,7 +38,7 @@
 <body>
     <div class="container">
         <h1>Privacy Policy for VerseFeed</h1>
-        <div class="last-updated">Last Updated: November 25, 2026</div>
+        <div class="last-updated">Last Updated: November 29, 2026</div>
 
         <p>Welcome to <strong>VerseFeed</strong> ("we", "our", or "us"). We are committed to protecting your privacy and ensuring transparency about how your data is handled. This Privacy Policy outlines our data collection, usage, security practices, and your privacy rights under applicable data protection regulations including GDPR and CCPA.</p>
 
@@ -47,7 +47,7 @@
         <ul>
             <li><strong>Account Credentials:</strong> When you create an account or sign in with Google or Email/Password, we collect your email address, display name, and unique authentication user ID via Firebase Authentication.</li>
             <li><strong>Synchronized User Preferences & History:</strong> When signed in, your bookmarked verses, custom folder names, selected traditions/religions, audio settings, and reading progress are stored in Cloud Firestore so your library seamlessly syncs across your devices.</li>
-            <li><strong>Guest & Offline Mode:</strong> If you use VerseFeed as a Guest or without an active internet connection, all preferences and reading records remain strictly on your local device storage (localStorage / IndexedDB) and are never transmitted to our servers.</li>
+            <li><strong>Guest &amp; Offline Mode:</strong> If you use VerseFeed as a Guest or offline, your personal bookmarks, folders, and preferences remain strictly on your local device storage (localStorage / IndexedDB) and are not synced to Cloud Firestore; anonymous, aggregated app-interaction metrics may still be processed by Firebase Analytics when connected to the internet.</li>
         </ul>
 
         <h2>2. Data Storage, Security & Retention</h2>
@@ -60,7 +60,7 @@
         <h2>3. Third-Party Services & Subprocessors</h2>
         <p>VerseFeed integrates with trusted infrastructure providers to deliver its features:</p>
         <ul>
-            <li><strong>Google Firebase (Authentication & Cloud Firestore):</strong> Manages secure user login, password recovery, and cross-device bookmark synchronization.</li>
+            <li><strong>Google Firebase (Authentication, Cloud Firestore &amp; Analytics):</strong> Manages secure user login, password recovery, cross-device bookmark synchronization, and aggregated app usage &amp; ad-performance analytics.</li>
             <li><strong>Google Play Billing & RevenueCat:</strong> Manages optional in-app subscriptions and purchase receipt verification. All financial payment details are handled exclusively by Google Play; VerseFeed never receives or stores your credit card or billing details.</li>
             <li><strong>Google AdMob:</strong> Serves non-intrusive native advertisements to free-tier users. AdMob may process device identifiers (such as Google Advertising ID) in strict accordance with Google's Advertising Policies and applicable privacy laws.</li>
             <li><strong>Meta (Facebook) App Events SDK:</strong> Measures promotional campaign performance and app install attribution (such as first-open install events, Google Play Install Referrer, and Android Advertising ID) in accordance with Meta's Privacy Policy.</li>

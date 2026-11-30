@@ -51,3 +51,4 @@
 -keep class com.google.android.gms.internal.play_billing.** { *; }
 -keep class com.facebook.** { *; }
 -keep class com.android.installreferrer.** { *; }
+-keep class com.google.firebase.analytics.** { *; }

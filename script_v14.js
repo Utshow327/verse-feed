@@ -149,6 +149,48 @@ if (typeof firebase !== 'undefined') {
     }
 }
 
+// ==============================================
+// FIREBASE ANALYTICS NATIVE WEBVIEW BRIDGE
+// ==============================================
+let _sessionVerseSwipes = 0;
+function trackEvent(eventName, params) {
+    try {
+        if (!eventName) return;
+        if (window.AnalyticsWebInterface && typeof window.AnalyticsWebInterface.logEvent === 'function') {
+            window.AnalyticsWebInterface.logEvent(String(eventName), JSON.stringify(params || {}));
+        }
+    } catch (e) {}
+}
+function setAnalyticsUserProperty(key, value) {
+    try {
+        if (!key) return;
+        if (window.AnalyticsWebInterface && typeof window.AnalyticsWebInterface.setUserProperty === 'function') {
+            window.AnalyticsWebInterface.setUserProperty(String(key), value == null ? '' : String(value));
+        }
+    } catch (e) {}
+}
+function setAnalyticsUserId(uid) {
+    try {
+        if (window.AnalyticsWebInterface && typeof window.AnalyticsWebInterface.setUserId === 'function') {
+            window.AnalyticsWebInterface.setUserId(uid ? String(uid) : '');
+        }
+    } catch (e) {}
+}
+function trackEngagedReaderMilestone(trigger) {
+    try {
+        if (trigger === 'verse_swipe') {
+            _sessionVerseSwipes++;
+            if (_sessionVerseSwipes === 5) {
+                trackEvent('session_5_verses', { swipes: 5 });
+            }
+        }
+        if (localStorage.getItem('vf_engaged_reader_logged') === '1') return;
+        if (trigger === 'verse_swipe' && _sessionVerseSwipes < 5) return;
+        localStorage.setItem('vf_engaged_reader_logged', '1');
+        trackEvent('engaged_reader', { trigger: String(trigger || 'action') });
+    } catch (e) {}
+}
+
 const originalGetItem = localStorage.getItem;
 const originalSetItem = localStorage.setItem;
 const originalRemoveItem = localStorage.removeItem;
@@ -30312,12 +30354,14 @@ function suppressFlash(fn) {
 
 function openModal(modalEl) {
     if (!modalEl) return;
+    if (typeof hideNativeAdOverlay === 'function') hideNativeAdOverlay();
     suppressFlash(() => modalEl.classList.remove('hidden'));
 }
 
 function closeModal(modalEl) {
     if (!modalEl) return;
     suppressFlash(() => modalEl.classList.add('hidden'));
+    if (typeof syncNativeAdOverlay === 'function') setTimeout(syncNativeAdOverlay, 60);
 }
 
 // Automatic One-Time Migration of un-namespaced keys into pf_guest_*
@@ -31271,6 +31315,10 @@ async function openVerseExplanation(verse, event, isAutoTransition = false) {
             unlockedVerses.push(verseSig);
             localStorage.setItem('freeUnlockedInfoVerses', JSON.stringify(unlockedVerses));
             localStorage.setItem('freeInfoCount', String(unlockedVerses.length));
+            // Just-in-time preload right before the next Information tap triggers the Rewarded Interstitial
+            if (viewsSinceAd + 1 >= threshold && typeof preloadRewardedInterstitialAd === 'function') {
+                preloadRewardedInterstitialAd(false);
+            }
         }
     }
 
@@ -31285,6 +31333,10 @@ async function openVerseExplanation(verse, event, isAutoTransition = false) {
     const targetVerseId = targetVerse.id || `${targetVerse.book}_${targetVerse.chapter}_${targetVerse.verse}`;
     activeExplanationVerseId = targetVerseId;
     if (btnEl) btnEl.classList.add('va-meaning-active');
+    if (!isAutoTransition) {
+        trackEvent('explanation_opened', { religion: targetVerse.religion || '', book: targetVerse.book || '' });
+        trackEngagedReaderMilestone('explanation');
+    }
 
     const isFeedCard = cardEl.classList.contains('verse-card');
 
@@ -31494,9 +31546,12 @@ async function initAdMob() {
             isRewardedInterstitialReady = false;
             isRewardedInterstitialLoading = false;
         });
+        AdMob.addListener('onRewardedInterstitialAdFailedToShow', () => {
+            isRewardedInterstitialReady = false;
+            isRewardedInterstitialLoading = false;
+        });
         AdMob.addListener('onRewardedInterstitialAdDismissed', () => {
             isRewardedInterstitialReady = false;
-            preloadRewardedInterstitialAd(false);
         });
         AdMob.addListener('onRewardedInterstitialAdReward', () => {
             grantInfoReward();
@@ -31504,11 +31559,8 @@ async function initAdMob() {
         AdMob.addListener('onInterstitialAdDismissed', () => {
             grantInfoReward();
             isRewardedInterstitialReady = false;
-            preloadRewardedInterstitialAd(false);
         });
-
-        // Preload first ad unit
-        preloadRewardedInterstitialAd(false);
+        // Do NOT blindly preload on app boot (prevents wasted matched requests & boosts AdMob Show Rate)
     } catch(e) {
         console.warn('initAdMob error:', e);
     }
@@ -31569,6 +31621,8 @@ function resetInfoAdCycle() {
 
 function openInfoRewardModal(targetVerse) {
     pendingRewardVerse = targetVerse;
+    if (typeof hideNativeAdOverlay === 'function') hideNativeAdOverlay();
+    trackEvent('reward_ad_prompt_shown', { religion: (targetVerse && targetVerse.religion) || '' });
     const modal = document.getElementById('info-reward-modal');
     if (modal) {
         const watchBtn = modal.querySelector('.info-reward-watch-btn');
@@ -31597,8 +31651,8 @@ function closeInfoRewardModal(event) {
         modal.classList.add('hidden');
     }
     pendingRewardVerse = null;
-    // Dismissed without watching: reset cycle so user is not stuck being blocked on subsequent taps
-    resetInfoAdCycle();
+    // Do NOT reset info_views_since_ad on Cancel — only reset in grantInfoReward after ad completes
+    if (typeof syncNativeAdOverlay === 'function') setTimeout(syncNativeAdOverlay, 60);
 }
 
 function handleInfoGoPremium() {
@@ -31612,6 +31666,7 @@ function grantInfoReward() {
     const targetVerse = pendingRewardVerse;
     pendingRewardVerse = null;
     resetInfoAdCycle();
+    trackEvent('reward_ad_completed', { religion: (targetVerse && targetVerse.religion) || '' });
     if (!targetVerse) return;
 
     let unlockedVerses = [];
@@ -31637,6 +31692,7 @@ function grantInfoReward() {
 }
 
 async function handleWatchAdForInfo() {
+    trackEvent('reward_ad_started', {});
     const watchBtn = document.querySelector('.info-reward-watch-btn');
     if (watchBtn) {
         watchBtn.style.opacity = '0.6';
@@ -32346,11 +32402,76 @@ let feedNeighborType = null;
 let feedAnimTimeout = null;
 let pendingAnimResolve = null;
 
+function hideNativeAdOverlay() {
+    try {
+        if (window.AppSigner && typeof window.AppSigner.hideNativeAdOverlay === 'function') {
+            window.AppSigner.hideNativeAdOverlay();
+        }
+    } catch (e) {}
+}
+
+function syncNativeAdOverlay() {
+    try {
+        if (!window.AppSigner || typeof window.AppSigner.showNativeAdOverlay !== 'function') return;
+        const feedSec = document.getElementById('verse-feed');
+        const isFeedActive = !!(appLoaded && feedSec && feedSec.classList.contains('active-section'));
+        const hasOpenModal = !!document.querySelector('.modal-overlay:not(.hidden)');
+        if (!isFeedActive || hasOpenModal || isDraggingFeed || isFeedAnimating) {
+            hideNativeAdOverlay();
+            return;
+        }
+        const centerCard = document.querySelector('#feed-stage .verse-card.card-center');
+        if (!centerCard || centerCard.dataset.hasNativeAd !== '1') {
+            hideNativeAdOverlay();
+            return;
+        }
+        const slot = centerCard.querySelector('.native-ad-overlay-slot');
+        if (!slot) {
+            hideNativeAdOverlay();
+            return;
+        }
+        const rect = slot.getBoundingClientRect();
+        if (rect.width < 120 || rect.height < 120) {
+            hideNativeAdOverlay();
+            return;
+        }
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        window.AppSigner.showNativeAdOverlay(rect.left, rect.top, rect.width, rect.height, isDark);
+    } catch (e) {}
+}
+
+window.advanceFeedFromNative = function(delta) {
+    try {
+        hideNativeAdOverlay();
+        const step = Number(delta) < 0 ? -1 : 1;
+        const targetIdx = (currentVerseIndex.general || 0) + step;
+        if (targetIdx < 0) {
+            setTimeout(syncNativeAdOverlay, 60);
+            return;
+        }
+        currentVerseIndex.general = targetIdx;
+        const nextVerse = getVerseAtIndex(targetIdx);
+        if (nextVerse && !nextVerse.isAd) {
+            trackEvent('verse_viewed', { religion: nextVerse.religion || '', book: nextVerse.book || '' });
+            trackEngagedReaderMilestone('verse_swipe');
+        }
+        if (typeof playScrollSound === 'function') try { playScrollSound(); } catch (e) {}
+        renderFeedCard(targetIdx, step > 0 ? 'next' : 'prev');
+    } catch (e) {}
+};
+
+window.addEventListener('resize', () => {
+    if (typeof syncNativeAdOverlay === 'function') syncNativeAdOverlay();
+});
+
 function ensureFeedHasCard() {
     const stage = document.getElementById('feed-stage');
     if (!stage) return;
     const isFeedSection = document.getElementById('verse-feed') && document.getElementById('verse-feed').classList.contains('active-section');
-    if (!isFeedSection && appLoaded) return;
+    if (!isFeedSection && appLoaded) {
+        hideNativeAdOverlay();
+        return;
+    }
     
     let centerCard = stage.querySelector('.verse-card.card-center');
     if (!centerCard) {
@@ -32368,6 +32489,7 @@ function ensureFeedHasCard() {
             renderFeedCard(currentVerseIndex.general || 0, 'none');
         }
     }
+    syncNativeAdOverlay();
 }
 
 function settleFeedAnimation() {
@@ -32407,6 +32529,7 @@ function setupGestures() {
         const activeModal = document.querySelector('.modal-overlay:not(.hidden)');
         if (activeModal) return false;
         if (target && target.closest && (target.closest('.bookmark-btn') || target.closest('.speak-btn') || target.closest('.modal-overlay') || target.closest('button') || target.closest('a'))) return false;
+        hideNativeAdOverlay();
 
         ensureFeedHasCard();
 
@@ -32641,6 +32764,10 @@ function setupGestures() {
                     currentVerseIndex.general++;
                     const newVerse = getVerseAtIndex(currentVerseIndex.general);
                     trackVerseDwellTime(newVerse);
+                    if (newVerse && !newVerse.isAd) {
+                        trackEvent('verse_viewed', { religion: newVerse.religion || '', book: newVerse.book || '' });
+                        trackEngagedReaderMilestone('verse_swipe');
+                    }
                     resetActiveExplanation(false);
                     preloadUpcomingVerses(currentVerseIndex.general);
 
@@ -32661,11 +32788,11 @@ function setupGestures() {
                 pendingAnimResolve = completeNext;
                 feedAnimTimeout = setTimeout(() => {
                     feedAnimTimeout = null;
+                    isFeedAnimating = false;
                     if (pendingAnimResolve === completeNext) {
                         pendingAnimResolve = null;
                         completeNext();
                     }
-                    isFeedAnimating = false;
                 }, 280);
             } else if ((feedCurrentDeltaX > threshold || (feedCurrentDeltaX > 20 && isFlick)) && neighborCard && neighborType === 'prev' && currentVerseIndex.general > 0) {
                 isFeedAnimating = true;
@@ -32700,6 +32827,10 @@ function setupGestures() {
                     currentVerseIndex.general--;
                     const newVerse = getVerseAtIndex(currentVerseIndex.general);
                     trackVerseDwellTime(newVerse);
+                    if (newVerse && !newVerse.isAd) {
+                        trackEvent('verse_viewed', { religion: newVerse.religion || '', book: newVerse.book || '' });
+                        trackEngagedReaderMilestone('verse_swipe');
+                    }
                     resetActiveExplanation(false);
                     preloadUpcomingVerses(currentVerseIndex.general);
 
@@ -32720,11 +32851,11 @@ function setupGestures() {
                 pendingAnimResolve = completePrev;
                 feedAnimTimeout = setTimeout(() => {
                     feedAnimTimeout = null;
+                    isFeedAnimating = false;
                     if (pendingAnimResolve === completePrev) {
                         pendingAnimResolve = null;
                         completePrev();
                     }
-                    isFeedAnimating = false;
                 }, 280);
             } else {
                 isFeedAnimating = true;
@@ -32762,11 +32893,11 @@ function setupGestures() {
                 pendingAnimResolve = completeSnap;
                 feedAnimTimeout = setTimeout(() => {
                     feedAnimTimeout = null;
+                    isFeedAnimating = false;
                     if (pendingAnimResolve === completeSnap) {
                         pendingAnimResolve = null;
                         completeSnap();
                     }
-                    isFeedAnimating = false;
                 }, 240);
             }
         }
@@ -34460,6 +34591,8 @@ function speakCurrent(type) {
             return;
         }
     } else {
+        trackEvent('audio_played', { source: isBookSection ? 'book' : (isFeedSection ? 'feed' : 'saved') });
+        trackEngagedReaderMilestone('audio');
         const expSpeech = typeof getActiveExplanationSpeech === 'function' ? getActiveExplanationSpeech() : null;
         if (expSpeech) {
             playText(expSpeech, isFeedSection ? 'feed' : (isBookSection ? 'book' : 'saved'), true);
@@ -35465,6 +35598,12 @@ async function toggleGlobalReligion(rawRel) {
         }
     }
     localStorage.setItem('globalSelectedRels', JSON.stringify(globalSelectedRels));
+    trackEvent('tradition_toggled', {
+        tradition: rel,
+        enabled: globalSelectedRels.includes(rel) ? 1 : 0,
+        total_selected: globalSelectedRels.length
+    });
+    setAnalyticsUserProperty('traditions_count', String(globalSelectedRels.length));
     // Update toggle button highlight in 0ms before any JSON parsing so Settings feels instant
     buildSettings();
     triggerCloudSync();
@@ -35524,6 +35663,16 @@ function preloadUpcomingVerses(currentIndex = currentVerseIndex.general || 0) {
         const newBatch = generateBatch('general', lastRels);
         if (newBatch.length === 0) break;
         pushVersesWithAdCheck(newBatch);
+    }
+
+    // Just-in-time Native Ad preload ONLY when a free user is approaching an ad card (maximizes AdMob Show Rate)
+    if (!isPremiumUser && window.AppSigner && typeof window.AppSigner.preloadNativeAd === 'function') {
+        for (let k = currentIndex + 1; k <= currentIndex + 4 && k < verseBatches.general.length; k++) {
+            if (verseBatches.general[k] && verseBatches.general[k].isAd) {
+                try { window.AppSigner.preloadNativeAd(); } catch (e) {}
+                break;
+            }
+        }
     }
 
     // Pre-translate upcoming 1 card gently ahead in the background (prevents network and thread lag)
@@ -36285,109 +36434,55 @@ function createFeedCardDOM(verse, initialPositionClass = 'card-center') {
     card.classList.add('verse-card', initialPositionClass);
 
     if (verse.isAd) {
-        // Persist ad data on this specific verse object so scrolling back retains the same ad!
-        if (!verse.nativeAdData && !verse.funnyLine) {
-            let nativeAdData = null;
+        // Resolve whether a real policy-compliant native AdMob overlay is ready for this slot
+        if (!verse.nativeAdResolved) {
+            let activated = false;
             try {
-                if (window.AppSigner && typeof window.AppSigner.getNextNativeAd === 'function') {
-                    const res = window.AppSigner.getNextNativeAd();
-                    if (res) {
-                        const parsed = JSON.parse(res);
-                        if (parsed && parsed.hasAd) {
-                            nativeAdData = parsed;
-                        }
-                    }
+                if (window.AppSigner && typeof window.AppSigner.activateNextNativeAd === 'function') {
+                    activated = Boolean(window.AppSigner.activateNextNativeAd());
                 }
             } catch(e) {}
 
-            if (nativeAdData) {
-                verse.nativeAdData = nativeAdData;
+            verse.nativeAdResolved = true;
+            if (activated) {
+                verse.nativeAdActive = true;
             } else {
+                verse.nativeAdActive = false;
                 verse.funnyLine = getNextFunnyLine();
             }
         }
 
         card.classList.add('premium-ad-card');
         card.style.position = 'relative';
-
-        // Top-Left subtle "Ad" tag (matches book ad cards)
-        const tagEl = document.createElement('span');
-        tagEl.className = 'home-ad-tag';
-        tagEl.style.cssText = 'position: absolute; top: 18px; left: 22px; font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.8px; opacity: 0.5; font-weight: 600; color: var(--text-color); pointer-events: none;';
-        tagEl.textContent = t('Ad') || 'Ad';
-        if (getAppBaseLanguage(currentAppLanguage) !== 'en' && /[a-zA-Z]{2,}/.test(tagEl.textContent)) {
-            translateTextAsync('Ad', currentAppLanguage).then(tr => {
-                if (tr) tagEl.textContent = tr;
-            }).catch(() => {});
+        if (verse.nativeAdActive) {
+            card.dataset.hasNativeAd = '1';
         }
-        card.appendChild(tagEl);
+
+        // Top-Left subtle "Ad" tag for house fallback card (real NativeAdView renders its own compliant Ad badge inside)
+        if (!verse.nativeAdActive) {
+            const tagEl = document.createElement('span');
+            tagEl.className = 'home-ad-tag';
+            tagEl.style.cssText = 'position: absolute; top: 18px; left: 22px; font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.8px; opacity: 0.5; font-weight: 600; color: var(--text-color); pointer-events: none;';
+            tagEl.textContent = t('Ad') || 'Ad';
+            if (getAppBaseLanguage(currentAppLanguage) !== 'en' && /[a-zA-Z]{2,}/.test(tagEl.textContent)) {
+                translateTextAsync('Ad', currentAppLanguage).then(tr => {
+                    if (tr) tagEl.textContent = tr;
+                }).catch(() => {});
+            }
+            card.appendChild(tagEl);
+        }
 
         // Middle Content Container
         const textEl = document.createElement('div');
         textEl.classList.add('verse-text');
-        textEl.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; flex-grow: 1; padding: 36px 18px 12px 18px; width: 100%; box-sizing: border-box;';
+        textEl.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; flex-grow: 1; padding: 36px 14px 12px 14px; width: 100%; box-sizing: border-box;';
         
-        if (verse.nativeAdData) {
-            const nativeAd = verse.nativeAdData;
-            textEl.style.cursor = 'pointer';
-            textEl.onclick = (e) => {
-                if (e) e.stopPropagation();
-                if (window.AppSigner && typeof window.AppSigner.performNativeAdClick === 'function') {
-                    window.AppSigner.performNativeAdClick();
-                }
-            };
-
-            const escAd = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-            let iconHtml = '';
-            if (nativeAd.icon && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(String(nativeAd.icon))) {
-                iconHtml = `<img src="${nativeAd.icon}" alt="App Icon" style="width: 56px; height: 56px; border-radius: 16px; object-fit: cover; box-shadow: 0 4px 16px rgba(0,0,0,0.3); border: 1px solid var(--glass-border); flex-shrink: 0; margin-bottom: 6px;" />`;
-            }
-
-            let authorHtml = '';
-            if (nativeAd.advertiser) {
-                authorHtml = `<span style="font-size: 0.88rem; opacity: 0.65; color: var(--text-color); font-weight: 500; font-family: var(--font-main);">by ${escAd(nativeAd.advertiser)}</span>`;
-            } else if (nativeAd.rating) {
-                const rounded = Math.round(Number(nativeAd.rating) || 5);
-                const stars = '★'.repeat(Math.min(5, Math.max(1, rounded)));
-                authorHtml = `<span style="font-size: 0.9rem; color: #f59e0b; letter-spacing: 1.5px; margin-right: 4px;">${stars}</span> <span style="font-size: 0.85rem; opacity: 0.7; color: var(--text-color); font-weight: 600;">${Number(nativeAd.rating).toFixed(1)}</span>`;
-            }
-
-            const ctaText = escAd(nativeAd.callToAction || 'Open');
-
-            textEl.innerHTML = `
-                <div style="width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px;">
-                    ${iconHtml}
-                    <div style="font-size: clamp(1.25rem, 4.5vw, 1.6rem); font-weight: 600; color: var(--text-color); font-family: var(--font-main); line-height: 1.35; padding: 0 4px;">
-                        ${escAd(nativeAd.headline || '')}
-                    </div>
-                    ${authorHtml ? `<div>${authorHtml}</div>` : ''}
-                </div>
-
-                ${nativeAd.body ? `
-                    <div style="font-size: clamp(0.95rem, 3.2vw, 1.1rem); font-weight: 400; color: var(--text-color); opacity: 0.82; font-family: var(--font-main); line-height: 1.6; text-align: center; padding: 8px 4px; max-height: 140px; overflow-y: auto;">
-                        ${escAd(nativeAd.body)}
-                    </div>
-                ` : '<div style="flex-grow: 1;"></div>'}
-
-                <div style="width: 100%; display: flex; justify-content: center; margin-top: 6px;">
-                    <button id="native-ad-cta-btn" style="background: var(--card-bg); color: var(--text-color); border: 1px solid var(--glass-border); padding: 12px 36px; border-radius: 24px; font-size: 0.95rem; font-weight: 600; cursor: pointer; font-family: inherit; box-shadow: var(--glass-shadow); display: inline-flex; align-items: center; justify-content: center; gap: 8px; letter-spacing: 0.3px; transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);">
-                        <span>${ctaText}</span>
-                        <span style="font-size: 0.85rem; opacity: 0.7;">↗</span>
-                    </button>
-                </div>
-            `;
-
-            setTimeout(() => {
-                const ctaBtn = card.querySelector('#native-ad-cta-btn');
-                if (ctaBtn) {
-                    ctaBtn.onclick = (e) => {
-                        if (e) e.stopPropagation();
-                        if (window.AppSigner && typeof window.AppSigner.performNativeAdClick === 'function') {
-                            window.AppSigner.performNativeAdClick();
-                        }
-                    };
-                }
-            }, 0);
+        if (verse.nativeAdActive) {
+            // Real Android NativeAdView mounts visibly ON TOP of this slot (100% alpha, genuine taps + AdChoices)
+            const slotEl = document.createElement('div');
+            slotEl.className = 'native-ad-overlay-slot';
+            slotEl.style.cssText = 'width: 100%; flex: 1; min-height: 240px; border-radius: 16px;';
+            textEl.appendChild(slotEl);
         } else {
             textEl.style.cursor = 'pointer';
             textEl.style.justifyContent = 'center';
@@ -36398,7 +36493,7 @@ function createFeedCardDOM(verse, initialPositionClass = 'card-center') {
             };
             const funnyDiv = document.createElement('div');
             funnyDiv.style.cssText = 'font-size: clamp(1.2rem, 4.2vw, 1.65rem); font-weight: 600; color: var(--text-color); font-family: var(--font-main); line-height: 1.55; text-align: center; max-width: 90%;';
-            applyDynamicVerseTranslation(funnyDiv, verse.funnyLine);
+            applyDynamicVerseTranslation(funnyDiv, verse.funnyLine || getNextFunnyLine());
             textEl.appendChild(funnyDiv);
         }
         card.appendChild(textEl);
@@ -36625,9 +36720,13 @@ function goTo(section, isUserTap = false) {
     if (!appLoaded && section !== 'verse-feed') return;
     const targetEl = document.getElementById(section);
     if (!targetEl) return;
+    if (section !== 'verse-feed' && typeof hideNativeAdOverlay === 'function') {
+        hideNativeAdOverlay();
+    }
     const isAlreadyActive = targetEl.classList.contains('active-section');
     if (!isAlreadyActive) {
         if (typeof playScrollSound === 'function') try { playScrollSound(); } catch(e){}
+        trackEvent('screen_view', { screen_name: section });
     }
 
     if (selectedVerse && selectedVerse.type === 'book') {
@@ -36658,6 +36757,7 @@ function goTo(section, isUserTap = false) {
             initializeVerseFeed(true);
         }
         deselectVerse();
+        if (typeof syncNativeAdOverlay === 'function') setTimeout(syncNativeAdOverlay, 80);
     }
     if (section === 'read-books') {
         const n = document.getElementById('nav-books'); if (n) n.classList.add('active-nav');
@@ -36746,6 +36846,8 @@ function toggleBookmark(v, btnElement) {
     } else {
         savedVerses.push(v);
         if (btnElement) btnElement.classList.add('bookmarked');
+        trackEvent('verse_saved', { religion: (v && v.religion) || '', book: (v && v.book) || '' });
+        trackEngagedReaderMilestone('bookmark');
     }
     localStorage.setItem('savedVerses', JSON.stringify(savedVerses));
 }
@@ -37672,6 +37774,7 @@ function renderChapter(chapter) {
     currentBookChapterState = { chapter, sortedKeys, verses, startIndex };
     currentBookChapterRenderedCount = 0;
     currentRenderedChapter = chapter;
+    trackEvent('book_chapter_opened', { book: (currentBookObj && currentBookObj.name) || '', chapter: String(chapter) });
     
     // Pre-warm translations for the entire chapter in background
     if (currentAppLanguage !== 'en_US' && currentAppLanguage !== 'en') {
@@ -40024,6 +40127,8 @@ function handlePillPlay(e) {
             updatePillUI();
         }
     } else {
+        trackEvent('audio_played', { source: isBookSection ? 'book' : (isFeedSection ? 'feed' : 'saved') });
+        trackEngagedReaderMilestone('audio');
         const expSpeech = typeof getActiveExplanationSpeech === 'function' ? getActiveExplanationSpeech() : null;
         if (expSpeech) {
             playText(expSpeech, isFeedSection ? 'feed' : (isBookSection ? 'book' : 'saved'), true);
@@ -40516,6 +40621,8 @@ function applyUserAuthSuccess(user) {
     if (typeof syncRevenueCatUser === 'function') {
         syncRevenueCatUser(user.uid);
     }
+    setAnalyticsUserId(user.uid);
+    trackEvent('login', { method: 'account' });
     
     if (document.getElementById('onboarding') && document.getElementById('onboarding').classList.contains('active-section')) {
         goTo('verse-feed');
@@ -40990,6 +41097,7 @@ function handleEmailSignUp() {
     firebase.auth().createUserWithEmailAndPassword(email, password)
         .then(async (result) => {
             if (result && result.user) {
+                trackEvent('sign_up', { method: 'email' });
                 localStorage.setItem('last_unverified_email', email);
                 if (name && result.user.updateProfile) {
                     try { await result.user.updateProfile({ displayName: name }); } catch(e){}
@@ -41517,6 +41625,8 @@ function continueAsGuest() {
         }
     } catch(e){}
     switchProfile('guest');
+    setAnalyticsUserId('');
+    trackEvent('guest_mode_selected', {});
     updateUserUI();
     if (typeof updateTogglesUI === 'function') updateTogglesUI();
     if (typeof buildSettings === 'function') buildSettings();
@@ -41926,6 +42036,7 @@ async function openPremiumModal() {
         isPurchasingInProgress = false; // Reset stuck state
         openModal(modal);
         renderPremiumPackages();
+        trackEvent('paywall_viewed', {});
         
         // Fetch fresh offerings if empty
         const Purchases = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Purchases) || window.Purchases;
@@ -42122,11 +42233,21 @@ async function handlePremiumSubscribeClick(e) {
                 }
 
                 if (targetPkg) {
+                    trackEvent('begin_checkout', {
+                        plan_type: selectedPlanType,
+                        item_id: targetPkg.identifier || selectedPlanType
+                    });
                     const result = await Purchases.purchasePackage({ aPackage: targetPkg });
                     _rcLastPurchaseTime = Date.now();
                     _rcExpireStrikeCount = 0;
                     const hasActive = _applyRevenueCatCustomerInfo(result, false);
                     if (hasActive) {
+                        trackEvent('purchase', {
+                            value: (targetPkg.product && Number(targetPkg.product.price)) || 0,
+                            currency: (targetPkg.product && targetPkg.product.currencyCode) || 'USD',
+                            item_id: targetPkg.identifier || selectedPlanType,
+                            plan_type: selectedPlanType
+                        });
                         closePremiumModal();
                         updateTogglesUI();
                         buildSettings();
@@ -42177,7 +42298,6 @@ async function restorePurchases() {
 }
 
 window.addEventListener('load', async () => {
-    resetInfoAdCycle();
     await initRevenueCat();
     await initAdMob();
 });

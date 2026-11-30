@@ -1,16 +1,31 @@
 package com.verse.feed;
 
+import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
@@ -20,37 +35,47 @@ import com.getcapacitor.BridgeActivity;
 import com.google.android.gms.ads.AdListener;
 import com.google.android.gms.ads.AdLoader;
 import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdValue;
 import com.google.android.gms.ads.LoadAdError;
 import com.google.android.gms.ads.MobileAds;
+import com.google.android.gms.ads.nativead.MediaView;
 import com.google.android.gms.ads.nativead.NativeAd;
 import com.google.android.gms.ads.nativead.NativeAdOptions;
 import com.google.android.gms.ads.nativead.NativeAdView;
-import android.view.ViewGroup;
-import android.widget.Button;
+import com.google.firebase.analytics.FirebaseAnalytics;
 import org.json.JSONObject;
 import java.security.MessageDigest;
-
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.drawable.Drawable;
-import android.util.Base64;
-import java.io.ByteArrayOutputStream;
+import java.util.Iterator;
 
 public class MainActivity extends BridgeActivity {
     private Boolean currentAppearanceLight = null;
     private NativeAd currentNativeAd = null;
     private NativeAd standbyNativeAd = null;
-    private NativeAdView nativeAdViewContainer = null;
-    private View nativeAdClickTarget = null;
-    private String standbyAdJsonString = null;
-    private static final String NATIVE_AD_TEST_UNIT_ID = "ca-app-pub-3940256099942544/2247696110";
+    private SwipeableNativeAdFrame nativeAdOverlayWrapper = null;
+    private NativeAdView nativeAdView = null;
+    private LinearLayout nativeAdInnerLayout = null;
+    private TextView nativeAdBadgeView = null;
+    private MediaView nativeAdMediaView = null;
+    private ImageView nativeAdIconView = null;
+    private TextView nativeAdHeadlineView = null;
+    private TextView nativeAdAdvertiserView = null;
+    private TextView nativeAdBodyView = null;
+    private Button nativeAdCtaView = null;
+
     private static final String NATIVE_AD_LIVE_UNIT_ID = "ca-app-pub-5829734517659644/6990835162";
+    private boolean isMobileAdsInitialized = false;
     private boolean isAdLoading = false;
+    private boolean pendingPreloadRequest = false;
+    private FirebaseAnalytics firebaseAnalytics;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try {
+            firebaseAnalytics = FirebaseAnalytics.getInstance(this);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
 
         EdgeToEdge.enable(
             this,
@@ -58,18 +83,21 @@ public class MainActivity extends BridgeActivity {
             SystemBarStyle.dark(Color.TRANSPARENT)
         );
 
-        // Initialize Google Mobile Ads SDK after smooth startup delay
+        // Initialize Google Mobile Ads SDK quietly after smooth startup delay (do not waste ad requests until free feed needs one)
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             try {
                 MobileAds.initialize(this, initializationStatus -> {
-                    preloadNextNativeAd();
+                    isMobileAdsInitialized = true;
+                    if (pendingPreloadRequest) {
+                        pendingPreloadRequest = false;
+                        preloadNextNativeAd();
+                    }
                 });
             } catch (Exception e) {
                 e.printStackTrace();
             }
-        }, 2000);
+        }, 1800);
 
-        // Enable edge-to-edge drawing — content extends behind status bar and navigation bar
         Window window = getWindow();
         window.getDecorView().setBackgroundColor(Color.parseColor("#1F1D1B"));
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.parseColor("#1F1D1B")));
@@ -79,7 +107,6 @@ public class MainActivity extends BridgeActivity {
             window.setNavigationBarContrastEnforced(false);
         }
 
-        // Default to light icons on dark background
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
             controller.setAppearanceLightStatusBars(false);
@@ -91,71 +118,84 @@ public class MainActivity extends BridgeActivity {
             WebView webView = bridge.getWebView();
             webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
             webView.setBackgroundColor(Color.parseColor("#1F1D1B"));
-            
+
             WebSettings settings = webView.getSettings();
             settings.setTextZoom(100);
             settings.setAllowFileAccess(false);
             settings.setAllowContentAccess(false);
 
-            // Add JavaScript Interface so web code can query native ads and signing cert
             webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
-                public String getNextNativeAd() {
-                    if (standbyAdJsonString != null && standbyNativeAd != null) {
-                        String result = standbyAdJsonString;
-                        final NativeAd adToDisplay = standbyNativeAd;
-                        standbyAdJsonString = null;
-                        standbyNativeAd = null;
-                        
-                        MainActivity.this.runOnUiThread(() -> {
-                            if (currentNativeAd != null) {
-                                currentNativeAd.destroy();
-                            }
-                            currentNativeAd = adToDisplay;
-                            attachNativeAdToView(currentNativeAd);
-                            preloadNextNativeAd();
-                        });
-                        return result;
-                    }
-                    MainActivity.this.runOnUiThread(() -> preloadNextNativeAd());
-                    return "{\"hasAd\":false}";
+                public void preloadNativeAd() {
+                    MainActivity.this.runOnUiThread(() -> {
+                        if (standbyNativeAd != null || isAdLoading) return;
+                        if (!isMobileAdsInitialized) {
+                            pendingPreloadRequest = true;
+                            return;
+                        }
+                        preloadNextNativeAd();
+                    });
                 }
 
                 @JavascriptInterface
-                public void performNativeAdClick() {
+                public boolean activateNextNativeAd() {
+                    if (standbyNativeAd != null) {
+                        final NativeAd adToDisplay = standbyNativeAd;
+                        standbyNativeAd = null;
+                        MainActivity.this.runOnUiThread(() -> {
+                            if (currentNativeAd != null && currentNativeAd != adToDisplay) {
+                                currentNativeAd.destroy();
+                            }
+                            currentNativeAd = adToDisplay;
+                            bindNativeAdToVisibleOverlay(currentNativeAd);
+                            logSimpleEvent("native_ad_shown", "native");
+                        });
+                        return true;
+                    }
+                    if (currentNativeAd != null) {
+                        MainActivity.this.runOnUiThread(() -> bindNativeAdToVisibleOverlay(currentNativeAd));
+                        return true;
+                    }
+                    MainActivity.this.runOnUiThread(() -> {
+                        if (isMobileAdsInitialized) preloadNextNativeAd();
+                        else pendingPreloadRequest = true;
+                    });
+                    return false;
+                }
+
+                @JavascriptInterface
+                public void showNativeAdOverlay(float cssLeft, float cssTop, float cssWidth, float cssHeight, boolean isDarkTheme) {
                     MainActivity.this.runOnUiThread(() -> {
                         try {
-                            if (nativeAdClickTarget != null && nativeAdViewContainer != null) {
-                                nativeAdViewContainer.setAlpha(1.0f);
-                                nativeAdViewContainer.setVisibility(View.VISIBLE);
-                                nativeAdViewContainer.bringToFront();
-                                nativeAdClickTarget.bringToFront();
-
-                                int w = Math.max(20, nativeAdClickTarget.getWidth());
-                                int h = Math.max(20, nativeAdClickTarget.getHeight());
-                                long now = android.os.SystemClock.uptimeMillis();
-                                android.view.MotionEvent down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, w / 2f, h / 2f, 0);
-                                android.view.MotionEvent up = android.view.MotionEvent.obtain(now, now + 50, android.view.MotionEvent.ACTION_UP, w / 2f, h / 2f, 0);
-
-                                nativeAdClickTarget.dispatchTouchEvent(down);
-                                nativeAdClickTarget.dispatchTouchEvent(up);
-                                nativeAdClickTarget.performClick();
-                                nativeAdViewContainer.performClick();
-
-                                down.recycle();
-                                up.recycle();
-
-                                nativeAdViewContainer.postDelayed(() -> {
-                                    if (nativeAdViewContainer != null) {
-                                        nativeAdViewContainer.setAlpha(0.01f);
-                                    }
-                                }, 600);
+                            if (currentNativeAd == null || bridge == null || bridge.getWebView() == null) {
+                                hideNativeAdOverlayInternal();
+                                return;
                             }
-                            if (currentNativeAd != null) {
-                                try {
-                                    currentNativeAd.recordCustomClickGesture();
-                                } catch (Exception ignored) {}
-                            }
+                            ensureNativeAdOverlayCreated();
+                            applyNativeAdOverlayTheme(isDarkTheme);
+                            bindNativeAdToVisibleOverlay(currentNativeAd);
+
+                            WebView wv = bridge.getWebView();
+                            float density = getResources().getDisplayMetrics().density;
+                            int[] wvLoc = new int[2];
+                            wv.getLocationInWindow(wvLoc);
+
+                            ViewGroup contentRoot = findViewById(android.R.id.content);
+                            int[] rootLoc = new int[2];
+                            contentRoot.getLocationInWindow(rootLoc);
+
+                            int leftPx = Math.round((wvLoc[0] - rootLoc[0]) + (cssLeft * density));
+                            int topPx = Math.round((wvLoc[1] - rootLoc[1]) + (cssTop * density));
+                            int widthPx = Math.max(dp(200), Math.round(cssWidth * density));
+                            int heightPx = Math.max(dp(180), Math.round(cssHeight * density));
+
+                            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(widthPx, heightPx);
+                            lp.leftMargin = Math.max(0, leftPx);
+                            lp.topMargin = Math.max(0, topPx);
+                            nativeAdOverlayWrapper.setLayoutParams(lp);
+                            nativeAdOverlayWrapper.setAlpha(1.0f);
+                            nativeAdOverlayWrapper.setVisibility(View.VISIBLE);
+                            nativeAdOverlayWrapper.bringToFront();
                         } catch (Exception e) {
                             e.printStackTrace();
                         }
@@ -163,17 +203,20 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @JavascriptInterface
+                public void hideNativeAdOverlay() {
+                    MainActivity.this.runOnUiThread(MainActivity.this::hideNativeAdOverlayInternal);
+                }
+
+                @JavascriptInterface
                 public String getSigningCertSHA1() {
                     return MainActivity.this.getSigningCertSHA1();
                 }
-
-
 
                 @JavascriptInterface
                 public void setStatusBarTheme(boolean isDarkTheme) {
                     final boolean targetAppearanceLight = !isDarkTheme;
                     if (currentAppearanceLight != null && currentAppearanceLight.booleanValue() == targetAppearanceLight) {
-                        return; // State already applied, skip redundant window redraw
+                        return;
                     }
                     MainActivity.this.runOnUiThread(() -> {
                         if (currentAppearanceLight != null && currentAppearanceLight.booleanValue() == targetAppearanceLight) {
@@ -189,111 +232,413 @@ public class MainActivity extends BridgeActivity {
                     });
                 }
             }, "AppSigner");
+
+            // Dedicated Firebase Analytics WebView bridge
+            webView.addJavascriptInterface(new AnalyticsWebInterface(), "AnalyticsWebInterface");
         }
     }
 
-    private void attachNativeAdToView(NativeAd ad) {
-        runOnUiThread(() -> {
-            try {
-                if (nativeAdViewContainer == null) {
-                    float density = getResources().getDisplayMetrics().density;
-                    int minSize = (int) (100 * density); // 100dp >= 32dp required by AdMob
-                    
-                    nativeAdViewContainer = new NativeAdView(this);
-                    nativeAdViewContainer.setLayoutParams(new ViewGroup.LayoutParams(minSize, minSize));
-                    nativeAdViewContainer.setAlpha(0.01f);
-                    nativeAdViewContainer.setVisibility(View.VISIBLE);
-                    nativeAdViewContainer.setClickable(true);
-                    nativeAdViewContainer.setFocusable(true);
-                    
-                    nativeAdClickTarget = new Button(this);
-                    nativeAdClickTarget.setLayoutParams(new ViewGroup.LayoutParams(minSize, minSize));
-                    nativeAdClickTarget.setClickable(true);
-                    nativeAdClickTarget.setFocusable(true);
-                    nativeAdViewContainer.addView(nativeAdClickTarget);
-                    
-                    nativeAdViewContainer.setHeadlineView(nativeAdClickTarget);
-                    nativeAdViewContainer.setBodyView(nativeAdClickTarget);
-                    nativeAdViewContainer.setCallToActionView(nativeAdClickTarget);
-                    
-                    ViewGroup root = (ViewGroup) getWindow().getDecorView();
-                    root.addView(nativeAdViewContainer, 0); // Behind WebView so it never intercepts touches
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * Policy-compliant touch container: passes ALL normal taps directly through to AdMob's NativeAdView
+     * (zero synthetic clicks), and only intercepts clear horizontal drags so the user can swipe to the next verse card.
+     */
+    private class SwipeableNativeAdFrame extends FrameLayout {
+        private final float swipeSlopPx;
+        private float downX = 0f;
+        private float downY = 0f;
+        private boolean isHorizontalSwipe = false;
+
+        SwipeableNativeAdFrame(Context ctx) {
+            super(ctx);
+            int slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+            swipeSlopPx = Math.max(dp(22), slop * 1.5f);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = ev.getRawX();
+                    downY = ev.getRawY();
+                    isHorizontalSwipe = false;
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = Math.abs(ev.getRawX() - downX);
+                    float dy = Math.abs(ev.getRawY() - downY);
+                    if (dx > swipeSlopPx && dx > dy * 1.35f) {
+                        isHorizontalSwipe = true;
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    isHorizontalSwipe = false;
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!isHorizontalSwipe) return super.onTouchEvent(ev);
+            if (ev.getActionMasked() == MotionEvent.ACTION_UP || ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                float deltaX = ev.getRawX() - downX;
+                isHorizontalSwipe = false;
+                if (Math.abs(deltaX) > swipeSlopPx) {
+                    hideNativeAdOverlayInternal();
+                    final int step = deltaX < 0 ? 1 : -1;
+                    if (bridge != null && bridge.getWebView() != null) {
+                        bridge.getWebView().evaluateJavascript(
+                            "if(typeof window.advanceFeedFromNative==='function'){window.advanceFeedFromNative(" + step + ");}",
+                            null
+                        );
+                    }
                 }
-                nativeAdViewContainer.setNativeAd(ad);
-            } catch (Exception e) {
-                e.printStackTrace();
+                return true;
             }
-        });
+            return true;
+        }
     }
 
-    private JSONObject buildNativeAdJson(NativeAd nativeAd) {
-        JSONObject json = new JSONObject();
-        try {
-            json.put("hasAd", true);
-            json.put("headline", nativeAd.getHeadline() != null ? nativeAd.getHeadline() : "");
-            json.put("body", nativeAd.getBody() != null ? nativeAd.getBody() : "");
-            json.put("advertiser", nativeAd.getAdvertiser() != null ? nativeAd.getAdvertiser() : "");
-            json.put("callToAction", nativeAd.getCallToAction() != null ? nativeAd.getCallToAction() : "Learn More");
-            json.put("store", nativeAd.getStore() != null ? nativeAd.getStore() : "");
-            json.put("price", nativeAd.getPrice() != null ? nativeAd.getPrice() : "");
-            if (nativeAd.getStarRating() != null) {
-                json.put("rating", nativeAd.getStarRating());
-            }
+    private void ensureNativeAdOverlayCreated() {
+        if (nativeAdOverlayWrapper != null && nativeAdView != null) return;
 
-            if (nativeAd.getIcon() != null && nativeAd.getIcon().getDrawable() != null) {
-                Drawable drawable = nativeAd.getIcon().getDrawable();
-                int w = Math.min(96, Math.max(1, drawable.getIntrinsicWidth()));
-                int h = Math.min(96, Math.max(1, drawable.getIntrinsicHeight()));
-                Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(bitmap);
-                drawable.setBounds(0, 0, w, h);
-                drawable.draw(canvas);
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                bitmap.compress(Bitmap.CompressFormat.PNG, 80, baos);
-                String base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
-                json.put("icon", "data:image/png;base64," + base64);
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
+        nativeAdOverlayWrapper = new SwipeableNativeAdFrame(this);
+        nativeAdOverlayWrapper.setVisibility(View.GONE);
+        nativeAdOverlayWrapper.setClipChildren(true);
+
+        nativeAdView = new NativeAdView(this);
+        nativeAdView.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        nativeAdInnerLayout = new LinearLayout(this);
+        nativeAdInnerLayout.setOrientation(LinearLayout.VERTICAL);
+        nativeAdInnerLayout.setGravity(Gravity.CENTER);
+        nativeAdInnerLayout.setPadding(dp(18), dp(28), dp(18), dp(12));
+        nativeAdInnerLayout.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        // Mandatory clear "Ad" attribution badge inside NativeAdView (top-left, opposite AdChoices top-right)
+        nativeAdBadgeView = new TextView(this);
+        nativeAdBadgeView.setText("Ad");
+        nativeAdBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        nativeAdBadgeView.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
+        nativeAdBadgeView.setPadding(dp(7), dp(2), dp(7), dp(2));
+        FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP | Gravity.START
+        );
+        badgeLp.leftMargin = dp(10);
+        badgeLp.topMargin = dp(8);
+        nativeAdBadgeView.setLayoutParams(badgeLp);
+
+        nativeAdMediaView = new MediaView(this);
+        LinearLayout.LayoutParams mediaLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(128)
+        );
+        mediaLp.bottomMargin = dp(10);
+        nativeAdMediaView.setLayoutParams(mediaLp);
+        nativeAdMediaView.setVisibility(View.GONE);
+        nativeAdInnerLayout.addView(nativeAdMediaView);
+
+        nativeAdIconView = new ImageView(this);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        iconLp.bottomMargin = dp(8);
+        nativeAdIconView.setLayoutParams(iconLp);
+        nativeAdIconView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        nativeAdIconView.setClipToOutline(true);
+        nativeAdInnerLayout.addView(nativeAdIconView);
+
+        nativeAdHeadlineView = new TextView(this);
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        headLp.bottomMargin = dp(6);
+        nativeAdHeadlineView.setLayoutParams(headLp);
+        nativeAdHeadlineView.setGravity(Gravity.CENTER);
+        nativeAdHeadlineView.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        nativeAdHeadlineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        nativeAdHeadlineView.setMaxLines(2);
+        nativeAdHeadlineView.setEllipsize(TextUtils.TruncateAt.END);
+        nativeAdHeadlineView.setLineSpacing(dp(3), 1.0f);
+        nativeAdInnerLayout.addView(nativeAdHeadlineView);
+
+        nativeAdAdvertiserView = new TextView(this);
+        LinearLayout.LayoutParams advLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        advLp.bottomMargin = dp(12);
+        nativeAdAdvertiserView.setLayoutParams(advLp);
+        nativeAdAdvertiserView.setGravity(Gravity.CENTER);
+        nativeAdAdvertiserView.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        nativeAdAdvertiserView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        nativeAdAdvertiserView.setMaxLines(1);
+        nativeAdAdvertiserView.setEllipsize(TextUtils.TruncateAt.END);
+        nativeAdInnerLayout.addView(nativeAdAdvertiserView);
+
+        nativeAdBodyView = new TextView(this);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        bodyLp.bottomMargin = dp(18);
+        nativeAdBodyView.setLayoutParams(bodyLp);
+        nativeAdBodyView.setGravity(Gravity.CENTER);
+        nativeAdBodyView.setTypeface(Typeface.SERIF, Typeface.NORMAL);
+        nativeAdBodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        nativeAdBodyView.setMaxLines(4);
+        nativeAdBodyView.setEllipsize(TextUtils.TruncateAt.END);
+        nativeAdBodyView.setLineSpacing(dp(4), 1.0f);
+        nativeAdInnerLayout.addView(nativeAdBodyView);
+
+        nativeAdCtaView = new Button(this);
+        LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        nativeAdCtaView.setLayoutParams(ctaLp);
+        nativeAdCtaView.setAllCaps(false);
+        nativeAdCtaView.setMinHeight(dp(44));
+        nativeAdCtaView.setPadding(dp(30), dp(10), dp(30), dp(10));
+        nativeAdCtaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        nativeAdCtaView.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        nativeAdInnerLayout.addView(nativeAdCtaView);
+
+        nativeAdView.addView(nativeAdInnerLayout);
+        nativeAdView.addView(nativeAdBadgeView);
+        nativeAdView.setMediaView(nativeAdMediaView);
+        nativeAdView.setIconView(nativeAdIconView);
+        nativeAdView.setHeadlineView(nativeAdHeadlineView);
+        nativeAdView.setAdvertiserView(nativeAdAdvertiserView);
+        nativeAdView.setBodyView(nativeAdBodyView);
+        nativeAdView.setCallToActionView(nativeAdCtaView);
+
+        nativeAdOverlayWrapper.addView(nativeAdView);
+
+        ViewGroup contentRoot = findViewById(android.R.id.content);
+        contentRoot.addView(nativeAdOverlayWrapper);
+        applyNativeAdOverlayTheme(true);
+    }
+
+    private void applyNativeAdOverlayTheme(boolean isDarkTheme) {
+        if (nativeAdView == null) return;
+        int bgColor = isDarkTheme ? Color.parseColor("#1E1D1B") : Color.parseColor("#E6E4DF");
+        int primaryText = isDarkTheme ? Color.parseColor("#E6E4DF") : Color.parseColor("#1E1D1B");
+        int mutedText = isDarkTheme ? Color.parseColor("#BCAE9E") : Color.parseColor("#665D55");
+        int bodyText = isDarkTheme ? Color.parseColor("#D5D0C8") : Color.parseColor("#35302B");
+        int ctaBg = isDarkTheme ? Color.parseColor("#2B2825") : Color.parseColor("#D8D3CA");
+        int ctaStroke = isDarkTheme ? Color.parseColor("#544C44") : Color.parseColor("#BCAE9E");
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(bgColor);
+        cardBg.setCornerRadius(dp(16));
+        nativeAdView.setBackground(cardBg);
+
+        GradientDrawable iconBg = new GradientDrawable();
+        iconBg.setColor(Color.TRANSPARENT);
+        iconBg.setCornerRadius(dp(14));
+        nativeAdIconView.setBackground(iconBg);
+
+        GradientDrawable ctaDrawable = new GradientDrawable();
+        ctaDrawable.setColor(ctaBg);
+        ctaDrawable.setCornerRadius(dp(24));
+        ctaDrawable.setStroke(dp(1), ctaStroke);
+        nativeAdCtaView.setBackground(ctaDrawable);
+        nativeAdCtaView.setTextColor(primaryText);
+
+        nativeAdHeadlineView.setTextColor(primaryText);
+        nativeAdAdvertiserView.setTextColor(mutedText);
+        nativeAdBodyView.setTextColor(bodyText);
+
+        if (nativeAdBadgeView != null) {
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setColor(ctaBg);
+            badgeBg.setCornerRadius(dp(6));
+            badgeBg.setStroke(dp(1), ctaStroke);
+            nativeAdBadgeView.setBackground(badgeBg);
+            nativeAdBadgeView.setTextColor(mutedText);
         }
-        return json;
+    }
+
+    private void bindNativeAdToVisibleOverlay(NativeAd ad) {
+        if (ad == null) return;
+        ensureNativeAdOverlayCreated();
+
+        boolean hasMedia = ad.getMediaContent() != null &&
+            (ad.getMediaContent().hasVideoContent() || (ad.getImages() != null && !ad.getImages().isEmpty()));
+        if (hasMedia && nativeAdMediaView != null) {
+            nativeAdMediaView.setMediaContent(ad.getMediaContent());
+            nativeAdMediaView.setVisibility(View.VISIBLE);
+            nativeAdBodyView.setMaxLines(2);
+        } else if (nativeAdMediaView != null) {
+            nativeAdMediaView.setVisibility(View.GONE);
+            nativeAdBodyView.setMaxLines(4);
+        }
+
+        if (ad.getIcon() != null && ad.getIcon().getDrawable() != null) {
+            Drawable drawable = ad.getIcon().getDrawable();
+            nativeAdIconView.setImageDrawable(drawable);
+            nativeAdIconView.setVisibility(View.VISIBLE);
+        } else {
+            nativeAdIconView.setVisibility(View.GONE);
+        }
+
+        nativeAdHeadlineView.setText(ad.getHeadline() != null ? ad.getHeadline() : "");
+
+        String adv = ad.getAdvertiser();
+        if (adv != null && !adv.trim().isEmpty()) {
+            nativeAdAdvertiserView.setText("by " + adv.trim());
+            nativeAdAdvertiserView.setVisibility(View.VISIBLE);
+        } else if (ad.getStarRating() != null) {
+            nativeAdAdvertiserView.setText(String.format("★ %.1f", ad.getStarRating()));
+            nativeAdAdvertiserView.setVisibility(View.VISIBLE);
+        } else {
+            nativeAdAdvertiserView.setVisibility(View.GONE);
+        }
+
+        String body = ad.getBody();
+        if (body != null && !body.trim().isEmpty()) {
+            nativeAdBodyView.setText(body.trim());
+            nativeAdBodyView.setVisibility(View.VISIBLE);
+        } else {
+            nativeAdBodyView.setVisibility(View.GONE);
+        }
+
+        String cta = ad.getCallToAction();
+        nativeAdCtaView.setText((cta != null && !cta.trim().isEmpty()) ? cta.trim() : "Learn More");
+
+        nativeAdView.setNativeAd(ad);
+    }
+
+    private void hideNativeAdOverlayInternal() {
+        if (nativeAdOverlayWrapper != null) {
+            nativeAdOverlayWrapper.setVisibility(View.GONE);
+        }
+    }
+
+    private void logSimpleEvent(String eventName, String format) {
+        try {
+            if (firebaseAnalytics == null) return;
+            Bundle b = new Bundle();
+            b.putString("ad_format", format);
+            b.putString("ad_unit_id", NATIVE_AD_LIVE_UNIT_ID);
+            firebaseAnalytics.logEvent(eventName, b);
+        } catch (Exception ignored) {}
+    }
+
+    private static String sanitizeAnalyticsKey(String raw, int maxLen) {
+        if (raw == null) return "";
+        String cleaned = raw.trim().replaceAll("[^a-zA-Z0-9_]", "_");
+        if (cleaned.isEmpty()) return "";
+        if (!Character.isLetter(cleaned.charAt(0))) {
+            cleaned = "e_" + cleaned;
+        }
+        return cleaned.length() > maxLen ? cleaned.substring(0, maxLen) : cleaned;
+    }
+
+    private class AnalyticsWebInterface {
+        @JavascriptInterface
+        public void logEvent(String name, String paramsJson) {
+            try {
+                if (firebaseAnalytics == null) return;
+                String cleanName = sanitizeAnalyticsKey(name, 40);
+                if (cleanName.isEmpty()) return;
+
+                Bundle bundle = new Bundle();
+                if (paramsJson != null && !paramsJson.trim().isEmpty()) {
+                    JSONObject json = new JSONObject(paramsJson);
+                    Iterator<String> keys = json.keys();
+                    int paramCount = 0;
+                    while (keys.hasNext() && paramCount < 25) {
+                        String rawKey = keys.next();
+                        String key = sanitizeAnalyticsKey(rawKey, 40);
+                        if (key.isEmpty() || json.isNull(rawKey)) continue;
+                        Object val = json.get(rawKey);
+                        if (val instanceof Boolean) {
+                            bundle.putLong(key, ((Boolean) val) ? 1L : 0L);
+                        } else if (val instanceof Integer) {
+                            bundle.putLong(key, ((Integer) val).longValue());
+                        } else if (val instanceof Long) {
+                            bundle.putLong(key, (Long) val);
+                        } else if (val instanceof Number) {
+                            double d = ((Number) val).doubleValue();
+                            if (!Double.isNaN(d) && !Double.isInfinite(d)) {
+                                bundle.putDouble(key, d);
+                            }
+                        } else {
+                            String s = String.valueOf(val);
+                            if (s.length() > 100) s = s.substring(0, 100);
+                            bundle.putString(key, s);
+                        }
+                        paramCount++;
+                    }
+                }
+                firebaseAnalytics.logEvent(cleanName, bundle);
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void setUserProperty(String name, String value) {
+            try {
+                if (firebaseAnalytics == null) return;
+                String cleanName = sanitizeAnalyticsKey(name, 24);
+                if (cleanName.isEmpty()) return;
+                String cleanVal = value;
+                if (cleanVal != null && cleanVal.length() > 36) {
+                    cleanVal = cleanVal.substring(0, 36);
+                }
+                firebaseAnalytics.setUserProperty(cleanName, cleanVal);
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void setUserId(String userId) {
+            try {
+                if (firebaseAnalytics == null) return;
+                firebaseAnalytics.setUserId(userId != null && !userId.trim().isEmpty() ? userId.trim() : null);
+            } catch (Exception ignored) {}
+        }
     }
 
     private void preloadNextNativeAd() {
-        if (isAdLoading || standbyAdJsonString != null) return;
+        if (isAdLoading || standbyNativeAd != null || !isMobileAdsInitialized) return;
         isAdLoading = true;
 
         AdLoader.Builder builder = new AdLoader.Builder(this, NATIVE_AD_LIVE_UNIT_ID);
         builder.forNativeAd(nativeAd -> {
+            // Track AdMob Native impression-level revenue under custom event 'native_ad_paid'
+            // so it never double-counts Firebase's automatic AdMob 'ad_impression'
+            nativeAd.setOnPaidEventListener((AdValue adValue) -> {
+                try {
+                    if (firebaseAnalytics == null || adValue == null) return;
+                    double revenue = adValue.getValueMicros() / 1_000_000.0;
+                    Bundle b = new Bundle();
+                    b.putDouble(FirebaseAnalytics.Param.VALUE, revenue);
+                    b.putString(FirebaseAnalytics.Param.CURRENCY, adValue.getCurrencyCode() != null ? adValue.getCurrencyCode() : "USD");
+                    b.putString("ad_platform", "AdMob");
+                    b.putString("ad_format", "native");
+                    b.putString("ad_unit_id", NATIVE_AD_LIVE_UNIT_ID);
+                    b.putInt("precision_type", adValue.getPrecisionType());
+                    firebaseAnalytics.logEvent("native_ad_paid", b);
+                } catch (Exception ignored) {}
+            });
             if (standbyNativeAd != null) {
                 standbyNativeAd.destroy();
             }
             standbyNativeAd = nativeAd;
-            standbyAdJsonString = buildNativeAdJson(nativeAd).toString();
-            isAdLoading = false;
-        });
-
-        builder.withAdListener(new AdListener() {
-            @Override
-            public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
-                // Do not serve $0 Google Test Ads in production; let feed show house Premium upsell card and retry live ad next time
-                isAdLoading = false;
-            }
-        });
-
-        builder.withNativeAdOptions(new NativeAdOptions.Builder().build());
-        AdLoader adLoader = builder.build();
-        adLoader.loadAd(new AdRequest.Builder().build());
-    }
-
-    private void loadFallbackTestNativeAd() {
-        AdLoader.Builder builder = new AdLoader.Builder(this, NATIVE_AD_TEST_UNIT_ID);
-        builder.forNativeAd(nativeAd -> {
-            if (standbyNativeAd != null) {
-                standbyNativeAd.destroy();
-            }
-            standbyNativeAd = nativeAd;
-            standbyAdJsonString = buildNativeAdJson(nativeAd).toString();
             isAdLoading = false;
         });
 
@@ -302,9 +647,16 @@ public class MainActivity extends BridgeActivity {
             public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
                 isAdLoading = false;
             }
+
+            @Override
+            public void onAdClicked() {
+                logSimpleEvent("native_ad_clicked", "native");
+            }
         });
 
-        builder.withNativeAdOptions(new NativeAdOptions.Builder().build());
+        builder.withNativeAdOptions(new NativeAdOptions.Builder()
+            .setAdChoicesPlacement(NativeAdOptions.ADCHOICES_TOP_RIGHT)
+            .build());
         AdLoader adLoader = builder.build();
         adLoader.loadAd(new AdRequest.Builder().build());
     }
@@ -316,6 +668,20 @@ public class MainActivity extends BridgeActivity {
             WebSettings settings = bridge.getWebView().getSettings();
             settings.setTextZoom(100);
         }
+    }
+
+    @Override
+    public void onDestroy() {
+        hideNativeAdOverlayInternal();
+        if (currentNativeAd != null) {
+            try { currentNativeAd.destroy(); } catch (Exception ignored) {}
+            currentNativeAd = null;
+        }
+        if (standbyNativeAd != null) {
+            try { standbyNativeAd.destroy(); } catch (Exception ignored) {}
+            standbyNativeAd = null;
+        }
+        super.onDestroy();
     }
 
     public String getSigningCertSHA1() {
