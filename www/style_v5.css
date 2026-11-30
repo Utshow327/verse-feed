@@ -767,8 +767,8 @@ h2 {
     font-size: 0.62rem;
     text-transform: uppercase;
     letter-spacing: 0.8px;
-    opacity: 0.55;
-    font-weight: 600;
+    opacity: 0.78;
+    font-weight: 700;
     line-height: 1;
     pointer-events: none;
 }
@@ -3140,15 +3140,17 @@ h2 {
     border: 1px solid var(--glass-border);
     box-shadow: var(--glass-shadow);
     border-radius: 20px;
-    padding: 30px 25px;
+    padding: 24px 22px;
     max-width: 340px;
     width: 90%;
+    max-height: 92vh;
+    overflow-y: auto;
 }
 .premium-modal-inner {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 20px;
+    gap: 14px;
 }
 .premium-title {
     font-size: 1.5rem;
@@ -3163,7 +3165,7 @@ h2 {
 .premium-features-list {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
     width: 100%;
     align-items: flex-start;
     padding: 0 10px;

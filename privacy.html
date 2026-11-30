@@ -40,53 +40,57 @@
         <h1>Privacy Policy for VerseFeed</h1>
         <div class="last-updated">Last Updated: November 30, 2026</div>
 
-        <p>Welcome to <strong>VerseFeed</strong> ("we", "our", or "us"). We are committed to protecting your privacy and ensuring transparency about how your data is handled. This Privacy Policy outlines our data collection, usage, security practices, and your privacy rights under applicable data protection regulations including GDPR and CCPA.</p>
+        <p>Welcome to <strong>VerseFeed: Philosophy &amp; Faith</strong> ("VerseFeed", "we", "our", or "us"), published by <strong>TerraCota</strong>. We are committed to protecting your privacy and ensuring full transparency about how data is handled. This Privacy Policy describes our data collection, processing, retention, security practices, and your privacy rights under applicable laws including the GDPR, UK GDPR, CCPA/CPRA, and Google Play Developer Policies.</p>
 
         <h2>1. Information We Collect</h2>
-        <p>VerseFeed is designed with privacy-first principles and minimizes data collection:</p>
+        <p>VerseFeed minimizes data collection and only processes data needed to operate, synchronize, secure, and support the app:</p>
         <ul>
-            <li><strong>Account Credentials:</strong> When you create an account or sign in with Google or Email/Password, we collect your email address, display name, and unique authentication user ID via Firebase Authentication.</li>
-            <li><strong>Synchronized User Preferences & History:</strong> When signed in, your bookmarked verses, custom folder names, selected traditions/religions, audio settings, and reading progress are stored in Cloud Firestore so your library seamlessly syncs across your devices.</li>
-            <li><strong>Guest &amp; Offline Mode:</strong> If you use VerseFeed as a Guest or offline, your personal bookmarks, folders, and preferences remain strictly on your local device storage (localStorage / IndexedDB) and are not synced to Cloud Firestore; anonymous, aggregated app-interaction metrics may still be processed by Firebase Analytics when connected to the internet.</li>
+            <li><strong>Account Information (Optional):</strong> When you choose to create an account or sign in via Google Sign-In or Email/Password, Firebase Authentication processes your email address, display name, profile photo URL (if provided by Google), and a unique user ID.</li>
+            <li><strong>Synchronized Library &amp; Preferences:</strong> When signed in, your saved verses, custom folder names, selected traditions/topics, reading markers, and audio preferences are stored in Google Cloud Firestore under your user ID so your library syncs across devices.</li>
+            <li><strong>Guest &amp; Offline Mode:</strong> When using VerseFeed as a Guest or offline, your bookmarks, folders, and reading preferences stay locally on your device (localStorage / IndexedDB) and are not uploaded to Cloud Firestore.</li>
+            <li><strong>Usage, Diagnostics &amp; Device Identifiers:</strong> When connected to the internet, integrated SDKs (Firebase Analytics, Google AdMob, RevenueCat, and Meta App Events) may automatically process app-interaction events, approximate location (country/city inferred from IP address), crash/performance diagnostics, Google Play Install Referrer, and device/advertising identifiers (such as Google Advertising ID / AAID) for analytics, ad delivery, fraud prevention, subscription verification, and campaign attribution.</li>
         </ul>
 
-        <h2>2. Data Storage, Security & Retention</h2>
+        <h2>2. Advertising Consent (EEA, UK &amp; Switzerland) &amp; Privacy Choices</h2>
         <ul>
-            <li>Your account data and synchronized library items are stored securely on <strong>Google Firebase / Google Cloud Platform</strong> servers located in secure data centers.</li>
-            <li>All network transmissions use industry-standard HTTPS / TLS encryption to protect data in transit.</li>
-            <li><strong>We never sell, rent, or trade your personal data</strong> to third-party data brokers or marketing lists.</li>
+            <li><strong>Google UMP Consent Management:</strong> For users located in the European Economic Area (EEA), the United Kingdom, and Switzerland, VerseFeed uses Google's certified User Messaging Platform (UMP) SDK to request consent before serving personalized advertisements. If consent is declined, only non-personalized ads or house promotions are shown where permitted.</li>
+            <li><strong>Changing Your Ad Privacy Choices:</strong> Users in regulated regions can review or withdraw advertising consent at any time inside the app via <strong>Settings &rarr; Ad Privacy</strong>, or at the device level via <strong>Android Settings &rarr; Privacy &rarr; Ads</strong> (Reset or Delete Advertising ID).</li>
         </ul>
 
-        <h2>3. Third-Party Services & Subprocessors</h2>
-        <p>VerseFeed integrates with trusted infrastructure providers to deliver its features:</p>
+        <h2>3. Third-Party Services &amp; Subprocessors</h2>
+        <p>VerseFeed relies on established infrastructure providers, each governed by its own privacy terms:</p>
         <ul>
-            <li><strong>Google Firebase (Authentication, Cloud Firestore &amp; Analytics):</strong> Manages secure user login, password recovery, cross-device bookmark synchronization, and aggregated app usage &amp; ad-performance analytics.</li>
-            <li><strong>Google Play Billing & RevenueCat:</strong> Manages optional in-app subscriptions and purchase receipt verification. All financial payment details are handled exclusively by Google Play; VerseFeed never receives or stores your credit card or billing details.</li>
-            <li><strong>Google AdMob:</strong> Serves non-intrusive native and rewarded interstitial advertisements to free-tier users. AdMob may process device identifiers (such as Google Advertising ID) in strict accordance with Google's Advertising Policies and applicable privacy laws.</li>
-            <li><strong>Meta (Facebook) App Events SDK:</strong> Measures promotional campaign performance and app install attribution (such as first-open install events, Google Play Install Referrer, and Android Advertising ID) in accordance with Meta's Privacy Policy.</li>
-            <li><strong>Piper Neural TTS Engine:</strong> Audio synthesis operates completely <strong>locally on your device</strong> using offline WebAssembly. No voice audio, reading habits, or transcripts are ever recorded or transmitted to external AI servers.</li>
+            <li><strong>Google Firebase (Authentication, Cloud Firestore &amp; Google Analytics for Firebase):</strong> Provides secure sign-in, cloud library sync, and aggregated usage &amp; ad-performance measurement (<a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>).</li>
+            <li><strong>Google Play Billing &amp; RevenueCat:</strong> Processes optional auto-renewing subscriptions and verifies purchase entitlements. VerseFeed never receives or stores your credit card, bank, or payment numbers (<a href="https://www.revenuecat.com/privacy/" target="_blank" rel="noopener noreferrer">RevenueCat Privacy Policy</a>).</li>
+            <li><strong>Google AdMob:</strong> Serves clearly labeled native and rewarded interstitial advertisements to free-tier users in accordance with Google's Publisher &amp; Advertising Policies.</li>
+            <li><strong>Meta (Facebook) App Events SDK:</strong> Measures app-install campaign attribution (first-open events, Install Referrer, and Advertising ID) (<a href="https://www.facebook.com/privacy/policy/" target="_blank" rel="noopener noreferrer">Meta Privacy Policy</a>).</li>
+            <li><strong>Piper Neural TTS Engine:</strong> Neural voice synthesis runs <strong>100% locally on your device</strong> via WebAssembly. Voice audio is never recorded or uploaded to external servers.</li>
         </ul>
 
         <h2>4. Affiliate Advertising Disclosure (Amazon Associates)</h2>
         <div class="notice-box">
-            <p><strong>Amazon Associates Disclosure:</strong> VerseFeed is a participant in the Amazon Services LLC Associates Program, an affiliate advertising program designed to provide a means for sites and applications to earn advertising fees and commissions by advertising and linking to Amazon.com. As an Amazon Associate, we earn from qualifying purchases and Audible free trial memberships initiated through affiliate links.</p>
+            <p><strong>Amazon Associates Disclosure:</strong> As an Amazon Associate I earn from qualifying purchases. VerseFeed (TerraCota) is a participant in the Amazon Services LLC Associates Program, an affiliate advertising program designed to provide a means for sites and mobile applications to earn advertising fees by advertising and linking to Amazon.com. Recommended book links open in your external browser or the official Amazon app.</p>
         </div>
 
-        <h2 id="delete-account">5. Your Rights, Data Deletion & Account Control</h2>
-        <p>You maintain full control over your personal data:</p>
+        <h2>5. Data Security, Sharing &amp; Retention</h2>
         <ul>
-            <li><strong>In-App Account Deletion:</strong> You can permanently delete your account and wipe all synchronized cloud records at any time by opening <strong>Settings &rarr; Profile &rarr; Delete Account</strong>.</li>
-            <li><strong>Manual Data Requests:</strong> You may also request complete data export or deletion by contacting our privacy team at <a href="mailto:versefeed.support@gmail.com">versefeed.support@gmail.com</a>.</li>
+            <li>All network traffic between the app and cloud services is encrypted in transit using HTTPS / TLS.</li>
+            <li><strong>We never sell, rent, or trade your personal information</strong> to data brokers or third-party mailing lists.</li>
+            <li>Synchronized account data is retained only while your account remains active. Analytics data follows standard Google Analytics retention periods.</li>
         </ul>
 
-        <h2>6. Children's Privacy</h2>
-        <p>VerseFeed does not knowingly collect personal identifiable information from children under the age of 13. If you believe that a child has provided us with personal information without parental consent, please contact us immediately to remove such information.</p>
+        <h2 id="delete-account">6. Your Rights &amp; Account / Data Deletion</h2>
+        <p>Regardless of where you live, you have the right to access, correct, export, or delete your personal data:</p>
+        <ul>
+            <li><strong>Instant In-App Account Deletion:</strong> Signed-in users can permanently delete their account and erase all synchronized Cloud Firestore data at any time via <strong>Settings &rarr; Profile Icon &rarr; Delete Account</strong>.</li>
+            <li><strong>Web / Email Deletion &amp; Privacy Requests:</strong> If you uninstalled the app or prefer manual assistance, email <a href="mailto:versefeed.support@gmail.com">versefeed.support@gmail.com</a> with the email address linked to your account. Verified deletion requests are completed within 30 days (and typically within 72 hours).</li>
+        </ul>
 
-        <h2>7. Policy Changes & Updates</h2>
-        <p>We may periodically update this policy to reflect app enhancements and regulatory standards. Any modifications will be posted directly to this page with an updated revision date.</p>
+        <h2>7. Children's Privacy</h2>
+        <p>VerseFeed is intended for general audiences and is not directed to children under 13 (or under 16 where applicable by local law). We do not knowingly collect personal information from children under 13. If you believe a child has submitted personal data without parental consent, contact us at <a href="mailto:versefeed.support@gmail.com">versefeed.support@gmail.com</a> and we will promptly delete it.</p>
 
-        <h2>8. Contact Us</h2>
-        <p>If you have any questions or inquiries regarding this Privacy Policy or your data rights, please contact us at <a href="mailto:versefeed.support@gmail.com">versefeed.support@gmail.com</a>.</p>
+        <h2>8. Changes to This Policy &amp; Contact Information</h2>
+        <p>We may update this Privacy Policy from time to time to reflect app updates or legal requirements, indicated by the "Last Updated" date above. For any privacy questions or data requests, contact <strong>TerraCota (VerseFeed Support)</strong> at <a href="mailto:versefeed.support@gmail.com">versefeed.support@gmail.com</a>.</p>
     </div>
 </body>
 </html>

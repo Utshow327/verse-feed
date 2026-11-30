@@ -1,6 +1,7 @@
 package com.verse.feed;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
@@ -8,6 +9,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -42,6 +44,9 @@ import com.google.android.gms.ads.nativead.MediaView;
 import com.google.android.gms.ads.nativead.NativeAd;
 import com.google.android.gms.ads.nativead.NativeAdOptions;
 import com.google.android.gms.ads.nativead.NativeAdView;
+import com.google.android.ump.ConsentInformation;
+import com.google.android.ump.ConsentRequestParameters;
+import com.google.android.ump.UserMessagingPlatform;
 import com.google.firebase.analytics.FirebaseAnalytics;
 import org.json.JSONObject;
 import java.security.MessageDigest;
@@ -74,8 +79,11 @@ public class MainActivity extends BridgeActivity {
 
     private static final String NATIVE_AD_LIVE_UNIT_ID = "ca-app-pub-5829734517659644/6990835162";
     private volatile boolean isMobileAdsInitialized = false;
+    private volatile boolean isMobileAdsInitializing = false;
     private volatile boolean isAdLoading = false;
     private volatile boolean pendingPreloadRequest = false;
+    private volatile boolean isPremiumNativeUser = false;
+    private ConsentInformation consentInformation = null;
     private FirebaseAnalytics firebaseAnalytics;
 
     @Override
@@ -93,20 +101,8 @@ public class MainActivity extends BridgeActivity {
             SystemBarStyle.dark(Color.TRANSPARENT)
         );
 
-        // Initialize Google Mobile Ads SDK quietly after smooth startup delay (do not waste ad requests until free feed needs one)
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-            try {
-                MobileAds.initialize(this, initializationStatus -> {
-                    isMobileAdsInitialized = true;
-                    if (pendingPreloadRequest) {
-                        pendingPreloadRequest = false;
-                        preloadNextNativeAd();
-                    }
-                });
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }, 1800);
+        // Run Google UMP consent check (invisible outside EEA/UK) then initialize MobileAds safely
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::initUmpConsentAndAds, 900);
 
         Window window = getWindow();
         window.getDecorView().setBackgroundColor(Color.parseColor("#1F1D1B"));
@@ -248,6 +244,70 @@ public class MainActivity extends BridgeActivity {
                 @JavascriptInterface
                 public void hideNativeAdOverlay() {
                     MainActivity.this.runOnUiThread(MainActivity.this::hideNativeAdOverlayInternal);
+                }
+
+                @JavascriptInterface
+                public void setPremiumStatus(boolean isPremium) {
+                    isPremiumNativeUser = isPremium;
+                    if (isPremium) {
+                        MainActivity.this.runOnUiThread(() -> {
+                            pendingPreloadRequest = false;
+                            hideNativeAdOverlayInternal();
+                            boundNativeAd = null;
+                            currentNativeAdSlotId = null;
+                            if (currentNativeAd != null) {
+                                try { currentNativeAd.destroy(); } catch (Exception ignored) {}
+                                currentNativeAd = null;
+                            }
+                            if (standbyNativeAd != null) {
+                                try { standbyNativeAd.destroy(); } catch (Exception ignored) {}
+                                standbyNativeAd = null;
+                            }
+                        });
+                    }
+                }
+
+                @JavascriptInterface
+                public boolean openExternalUrl(String url) {
+                    if (url == null) return false;
+                    final String trimmed = url.trim();
+                    if (!trimmed.startsWith("https://") && !trimmed.startsWith("mailto:")) {
+                        return false;
+                    }
+                    MainActivity.this.runOnUiThread(() -> {
+                        try {
+                            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(intent);
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                        }
+                    });
+                    return true;
+                }
+
+                @JavascriptInterface
+                public boolean isPrivacyOptionsRequired() {
+                    try {
+                        if (consentInformation == null) {
+                            consentInformation = UserMessagingPlatform.getConsentInformation(MainActivity.this);
+                        }
+                        return consentInformation.getPrivacyOptionsRequirementStatus()
+                            == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED;
+                    } catch (Exception e) {
+                        return false;
+                    }
+                }
+
+                @JavascriptInterface
+                public void showPrivacyOptionsForm() {
+                    MainActivity.this.runOnUiThread(() -> {
+                        try {
+                            UserMessagingPlatform.showPrivacyOptionsForm(MainActivity.this, formError -> notifyWebViewAdPrivacy());
+                        } catch (Exception e) {
+                            e.printStackTrace();
+                        }
+                    });
                 }
 
                 @JavascriptInterface
@@ -709,12 +769,83 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void initUmpConsentAndAds() {
+        try {
+            consentInformation = UserMessagingPlatform.getConsentInformation(this);
+            if (consentInformation.canRequestAds()) {
+                ensureMobileAdsInitialized();
+            }
+            ConsentRequestParameters params = new ConsentRequestParameters.Builder()
+                .setTagForUnderAgeOfConsent(false)
+                .build();
+
+            consentInformation.requestConsentInfoUpdate(
+                this,
+                params,
+                () -> {
+                    notifyWebViewAdPrivacy();
+                    if (isPremiumNativeUser) return;
+                    UserMessagingPlatform.loadAndShowConsentFormIfRequired(this, formError -> {
+                        notifyWebViewAdPrivacy();
+                        if (consentInformation.canRequestAds()) {
+                            ensureMobileAdsInitialized();
+                        }
+                    });
+                    if (consentInformation.canRequestAds()) {
+                        ensureMobileAdsInitialized();
+                    }
+                },
+                formError -> {
+                    notifyWebViewAdPrivacy();
+                    if (consentInformation.getConsentStatus() != ConsentInformation.ConsentStatus.REQUIRED) {
+                        ensureMobileAdsInitialized();
+                    }
+                }
+            );
+        } catch (Exception e) {
+            ensureMobileAdsInitialized();
+        }
+    }
+
+    private void ensureMobileAdsInitialized() {
+        if (isMobileAdsInitialized || isMobileAdsInitializing) return;
+        isMobileAdsInitializing = true;
+        try {
+            MobileAds.initialize(this, initializationStatus -> {
+                isMobileAdsInitialized = true;
+                isMobileAdsInitializing = false;
+                if (pendingPreloadRequest && !isPremiumNativeUser) {
+                    pendingPreloadRequest = false;
+                    preloadNextNativeAd();
+                }
+            });
+        } catch (Exception e) {
+            isMobileAdsInitializing = false;
+        }
+    }
+
+    private void notifyWebViewAdPrivacy() {
+        try {
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().evaluateJavascript(
+                    "if(typeof window.syncAdPrivacyLinkVisibility==='function'){window.syncAdPrivacyLinkVisibility();}",
+                    null
+                );
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void preloadNextNativeAd() {
-        if (isAdLoading || standbyNativeAd != null || !isMobileAdsInitialized) return;
+        if (isPremiumNativeUser || isAdLoading || standbyNativeAd != null || !isMobileAdsInitialized) return;
         isAdLoading = true;
 
         AdLoader.Builder builder = new AdLoader.Builder(this, NATIVE_AD_LIVE_UNIT_ID);
         builder.forNativeAd(nativeAd -> {
+            if (isPremiumNativeUser) {
+                try { nativeAd.destroy(); } catch (Exception ignored) {}
+                isAdLoading = false;
+                return;
+            }
             // Track AdMob Native impression-level revenue under custom event 'native_ad_paid'
             // so it never double-counts Firebase's automatic AdMob 'ad_impression'
             nativeAd.setOnPaidEventListener((AdValue adValue) -> {
@@ -736,6 +867,14 @@ public class MainActivity extends BridgeActivity {
             }
             standbyNativeAd = nativeAd;
             isAdLoading = false;
+            try {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().evaluateJavascript(
+                        "if(typeof window.onNativeAdLoadedCallback==='function'){window.onNativeAdLoadedCallback();}",
+                        null
+                    );
+                }
+            } catch (Exception ignored) {}
         });
 
         builder.withAdListener(new AdListener() {

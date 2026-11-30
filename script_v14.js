@@ -9,6 +9,11 @@ try { localStorage.removeItem('isPremiumUser'); } catch(e){}
 function _setVerifiedPremium(status) {
     const wasPremium = _isPremiumUser;
     _isPremiumUser = !!status;
+    try {
+        if (window.AppSigner && typeof window.AppSigner.setPremiumStatus === 'function') {
+            window.AppSigner.setPremiumStatus(Boolean(_isPremiumUser));
+        }
+    } catch (e) {}
     if (!_isPremiumUser) {
         try { localStorage.removeItem('isPremiumUser'); } catch(e){}
         if (wasPremium) {
@@ -31548,6 +31553,20 @@ async function initAdMob() {
     try {
         const AdMob = window.Capacitor?.Plugins?.AdMob;
         if (!AdMob) return;
+        // Coordinate with Google UMP SDK (EEA/UK GDPR consent — invisible outside regulated regions)
+        try {
+            if (typeof AdMob.requestConsentInfo === 'function') {
+                const consentInfo = await Promise.race([
+                    AdMob.requestConsentInfo(),
+                    new Promise(resolve => setTimeout(() => resolve(null), 3500))
+                ]);
+                if (consentInfo && consentInfo.isConsentFormAvailable && consentInfo.status === 'REQUIRED' && !isPremiumUser && typeof AdMob.showConsentForm === 'function') {
+                    await AdMob.showConsentForm().catch(() => {});
+                }
+            }
+        } catch (umpErr) {}
+        if (typeof syncAdPrivacyLinkVisibility === 'function') syncAdPrivacyLinkVisibility();
+
         await AdMob.initialize({
             initializeForTesting: false
         });
@@ -32521,10 +32540,16 @@ function upgradeCenterAdCardIfReady(centerCard) {
 
     if (!curVerse.nativeAdResolved) {
         const activated = activateNativeAdSlotHelper(curVerse.adSlotId);
-        curVerse.nativeAdResolved = true;
-        curVerse.nativeAdActive = activated;
-        if (!activated && !curVerse.funnyLine) {
-            curVerse.funnyLine = getNextFunnyLine();
+        if (activated) {
+            curVerse.nativeAdResolved = true;
+            curVerse.nativeAdActive = true;
+        } else {
+            // Keep nativeAdResolved = false so if AdMob finishes loading 300ms later on slow 4G
+            // while the user is still viewing this card, onNativeAdLoadedCallback upgrades it live!
+            curVerse.nativeAdActive = false;
+            if (!curVerse.funnyLine) {
+                curVerse.funnyLine = getNextFunnyLine();
+            }
         }
     } else if (curVerse.nativeAdActive) {
         // Re-bind same slot if user swiped back to this exact ad card
@@ -32547,6 +32572,16 @@ function upgradeCenterAdCardIfReady(centerCard) {
         }
     }
 }
+
+window.onNativeAdLoadedCallback = function() {
+    try {
+        if (isPremiumUser || isDraggingFeed || isFeedAnimating) return;
+        const feedSec = document.getElementById('verse-feed');
+        if (appLoaded && feedSec && feedSec.classList.contains('active-section')) {
+            ensureFeedHasCard();
+        }
+    } catch (e) {}
+};
 
 function ensureFeedHasCard() {
     const stage = document.getElementById('feed-stage');
@@ -35670,6 +35705,7 @@ function buildSettings() {
         if (langBtn && currentLangObj) {
             langBtn.innerHTML = `<span id="settings-current-lang-label">${currentLangObj.native || currentLangObj.name}</span>`;
         }
+        if (typeof syncAdPrivacyLinkVisibility === 'function') syncAdPrivacyLinkVisibility();
     });
 }
 async function toggleGlobalReligion(rawRel) {
@@ -35754,9 +35790,9 @@ function preloadUpcomingVerses(currentIndex = currentVerseIndex.general || 0) {
         pushVersesWithAdCheck(newBatch);
     }
 
-    // Just-in-time Native Ad preload ONLY when a free user is approaching an ad card (maximizes AdMob Show Rate)
-    if (!isPremiumUser && window.AppSigner && typeof window.AppSigner.preloadNativeAd === 'function') {
-        for (let k = currentIndex + 1; k <= currentIndex + 4 && k < verseBatches.general.length; k++) {
+    // Just-in-time Native Ad preload ONLY after 1st swipe (currentIndex >= 1) when approaching an ad card (zero waste on 0-swipe bouncers!)
+    if (!isPremiumUser && currentIndex >= 1 && window.AppSigner && typeof window.AppSigner.preloadNativeAd === 'function') {
+        for (let k = currentIndex + 1; k <= currentIndex + 3 && k < verseBatches.general.length; k++) {
             if (verseBatches.general[k] && verseBatches.general[k].isAd) {
                 try { window.AppSigner.preloadNativeAd(); } catch (e) {}
                 break;
@@ -36081,13 +36117,14 @@ function getFilteredPool(rel) {
     }
     if (fullPool.length === 0) return [];
     
-    // Philosophy is already a hand-curated collection of clean quotes (20-250 chars);
-    // do not apply the religious scripture positive/negative keyword filter which discards 85% of Stoic/Existential quotes.
+    // Philosophy is a curated collection of quotes (20-250 chars); exclude self-harm, profanity, or extremist terms from random feed & notifications for user/AdMob safety.
     if (String(rel).toLowerCase() === 'philosophy') {
+        const philSafetyBlock = /\b(suicide|kill yourself|nuclear bomb|virgins|terrorist|terrorism|rape|raped|hitler|nazi|holocaust|fuck|fucking|shit|bitch|cunt|porn|pedophil|incest|genocide)\b/i;
         const philPool = fullPool.filter(v => {
             if (!v || !v.text) return false;
-            const tLen = v.text.trim().length;
-            return tLen >= MIN_CHAR_LIMIT && tLen <= maxCharLimit;
+            const trimmed = v.text.trim();
+            if (trimmed.length < MIN_CHAR_LIMIT || trimmed.length > maxCharLimit) return false;
+            return !philSafetyBlock.test(trimmed);
         });
         filteredPoolCache[poolKey] = philPool;
         return philPool;
@@ -36530,10 +36567,14 @@ function createFeedCardDOM(verse, initialPositionClass = 'card-center') {
         if (initialPositionClass === 'card-center') {
             if (!verse.nativeAdResolved) {
                 const activated = activateNativeAdSlotHelper(verse.adSlotId);
-                verse.nativeAdResolved = true;
-                verse.nativeAdActive = activated;
-                if (!activated && !verse.funnyLine) {
-                    verse.funnyLine = getNextFunnyLine();
+                if (activated) {
+                    verse.nativeAdResolved = true;
+                    verse.nativeAdActive = true;
+                } else {
+                    verse.nativeAdActive = false;
+                    if (!verse.funnyLine) {
+                        verse.funnyLine = getNextFunnyLine();
+                    }
                 }
             } else if (verse.nativeAdActive) {
                 const stillAvailable = activateNativeAdSlotHelper(verse.adSlotId);
@@ -37398,15 +37439,78 @@ function getDailyAudiobook(rel) {
     return list[index];
 }
 
+function openSafeExternalUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const clean = url.trim();
+    if (!clean.startsWith('https://') && !clean.startsWith('mailto:')) return false;
+    try {
+        if (window.AppSigner && typeof window.AppSigner.openExternalUrl === 'function') {
+            if (window.AppSigner.openExternalUrl(clean)) return true;
+        }
+    } catch (e) {}
+    try {
+        const win = window.open(clean, '_blank', 'noopener,noreferrer');
+        if (win) return true;
+    } catch (e) {}
+    try {
+        const a = document.createElement('a');
+        a.href = clean;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return true;
+    } catch (e) {}
+    return false;
+}
+
+function openSafeExternalLink(event, url) {
+    if (window.AppSigner && typeof window.AppSigner.openExternalUrl === 'function') {
+        if (event && event.preventDefault) event.preventDefault();
+        openSafeExternalUrl(url);
+        return false;
+    }
+    return true;
+}
+
+function syncAdPrivacyLinkVisibility() {
+    try {
+        let required = false;
+        if (!isPremiumUser && window.AppSigner && typeof window.AppSigner.isPrivacyOptionsRequired === 'function') {
+            required = Boolean(window.AppSigner.isPrivacyOptionsRequired());
+        }
+        const sep = document.getElementById('ad-privacy-sep');
+        const link = document.getElementById('link-ad-privacy');
+        if (sep) sep.classList.toggle('hidden', !required);
+        if (link) link.classList.toggle('hidden', !required);
+    } catch (e) {}
+}
+window.syncAdPrivacyLinkVisibility = syncAdPrivacyLinkVisibility;
+
+async function openAdPrivacyOptions() {
+    try {
+        if (window.AppSigner && typeof window.AppSigner.showPrivacyOptionsForm === 'function') {
+            window.AppSigner.showPrivacyOptionsForm();
+            return;
+        }
+        const AdMob = window.Capacitor?.Plugins?.AdMob;
+        if (AdMob && typeof AdMob.showPrivacyOptionsForm === 'function') {
+            await AdMob.showPrivacyOptionsForm();
+        }
+    } catch (e) {}
+}
+
 function openAudibleAudiobook(title, author) {
     if (typeof playScrollSound === 'function') try { playScrollSound(); } catch(e){}
+    trackEvent('affiliate_book_clicked', {
+        title: String(title || '').slice(0, 60),
+        author: String(author || '').slice(0, 40),
+        religion: String(currentReligion || '')
+    });
     const query = encodeURIComponent(`${title} by ${author} book`);
     const affiliateUrl = `https://www.amazon.com/s?k=${query}&tag=versefeed-20`;
-    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
-        window.open(affiliateUrl, '_system');
-    } else {
-        window.open(affiliateUrl, '_blank', 'noopener,noreferrer');
-    }
+    openSafeExternalUrl(affiliateUrl);
 }
 
 function showReligions() {
@@ -42377,21 +42481,39 @@ async function handlePremiumSubscribeClick(e) {
                         updateTogglesUI();
                         buildSettings();
                         return;
+                    } else {
+                        if (typeof showToast === 'function') {
+                            showToast("Payment pending — Premium unlocks automatically once Google Play confirms", 4500);
+                        }
+                        return;
                     }
                 }
             }
+            if (typeof showToast === 'function') {
+                showToast("Unable to load plans from Google Play. Check internet & try again.", 4000);
+            }
+        } else {
+            if (typeof showToast === 'function') {
+                showToast("Google Play subscriptions are available in the Android app", 3500);
+            }
         }
     } catch (e) {
+        const errMsg = String((e && (e.message || e.code)) || '').toLowerCase();
+        const isPending = errMsg.includes('pending') || String(e && e.code) === '20';
         const isCancelled = !!(
             e && (
                 e.userCancelled ||
                 (e.data && e.data.userCancelled) ||
                 String(e.code) === '1' ||
-                (e.message && e.message.toLowerCase().includes('cancel'))
+                errMsg.includes('cancel')
             )
         );
         if (isCancelled) {
             // User cancelled — close Google Play sheet once and do nothing
+        } else if (isPending) {
+            if (typeof showToast === 'function') {
+                showToast("Payment pending — Premium unlocks automatically once Google Play confirms", 4500);
+            }
         } else {
             console.error("Purchase error:", e);
             if (typeof showToast === 'function') showToast('Purchase failed: ' + ((e && (e.message || e.code)) || 'unknown error'), 5000);

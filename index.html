@@ -14,7 +14,7 @@
             } catch(e) {}
         })();
     </script>
-    <link rel="stylesheet" href="style_v5.css?v=469">
+    <link rel="stylesheet" href="style_v5.css?v=470">
     <link rel="preconnect" href="https://huggingface.co" crossorigin>
     <link rel="dns-prefetch" href="https://huggingface.co">
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
@@ -230,12 +230,14 @@
                 </button>
             </div>
 
-        <div style="display: flex; justify-content: center; align-items: center; gap: 14px; margin: 24px auto 10px auto; font-size: 0.82rem;">
-            <a id="link-privacy-policy" href="https://utshow327.github.io/verse-feed/privacy.html" target="_blank" rel="noopener noreferrer" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500;">Privacy Policy</a>
+        <div style="display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 14px; margin: 24px auto 10px auto; font-size: 0.82rem;">
+            <a id="link-privacy-policy" href="https://utshow327.github.io/verse-feed/privacy.html" onclick="return openSafeExternalLink(event, this.href)" target="_blank" rel="noopener noreferrer" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500;">Privacy Policy</a>
             <span style="opacity: 0.35;">•</span>
-            <a id="link-terms-service" href="https://utshow327.github.io/verse-feed/terms.html" target="_blank" rel="noopener noreferrer" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500;">Terms of Service</a>
+            <a id="link-terms-service" href="https://utshow327.github.io/verse-feed/terms.html" onclick="return openSafeExternalLink(event, this.href)" target="_blank" rel="noopener noreferrer" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500;">Terms of Service</a>
             <span style="opacity: 0.35;">•</span>
             <span id="link-credits-modal" onclick="openCreditsModal()" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500; cursor: pointer;">Credits</span>
+            <span id="ad-privacy-sep" class="hidden" style="opacity: 0.35;">•</span>
+            <span id="link-ad-privacy" class="hidden" onclick="openAdPrivacyOptions()" style="color: var(--text-color); opacity: 0.75; text-decoration: underline; font-weight: 500; cursor: pointer;">Ad Privacy</span>
         </div>
         </div> <!-- Closes the 90% width container -->
     </div> <!-- Closes #settings-content -->
@@ -267,15 +269,16 @@
             <div class="modal-body" style="display: flex; flex-direction: column; gap: 8px; font-size: 0.92rem; line-height: 1.5;">
                 <p style="margin: 0;"><strong>Christianity:</strong> World English Bible (Public Domain)</p>
                 <p style="margin: 0;"><strong>Islam:</strong> Fawaz Ahmed (GitHub open dataset)</p>
-                <p style="margin: 0;"><strong>Hinduism:</strong> BhavyKhatri & Sacred-Texts Archives</p>
+                <p style="margin: 0;"><strong>Hinduism:</strong> Open Gita &amp; Sacred-Texts Archives</p>
                 <p style="margin: 0;"><strong>Sikhism:</strong> Shabad OS / OpenGurbani (MIT)</p>
                 <p style="margin: 0;"><strong>Judaism:</strong> Sefaria Open API</p>
-                <p style="margin: 0;"><strong>Buddhism:</strong> Ven. Acharya Buddharakkhita (Dhammapada)</p>
-                <p style="margin: 0;"><strong>Philosophy:</strong> Classical Stoic & Philosophical Works (Public Domain)</p>
-                <p style="margin: 0;"><strong>Text-to-Speech:</strong> Piper TTS (Neural VITS / WebAssembly)</p>
+                <p style="margin: 0;"><strong>Buddhism:</strong> Ven. Acharya Buddharakkhita &amp; Public Domain Sutras</p>
+                <p style="margin: 0;"><strong>Philosophy:</strong> Classical &amp; Educational Philosophical Excerpts</p>
+                <p style="margin: 0;"><strong>Text-to-Speech:</strong> Piper TTS (Neural VITS / MIT License)</p>
                 <p style="margin: 0;"><strong>Audio:</strong> Royalty-Free Ambient Compositions</p>
-                <hr style="border: 0; border-top: 1px solid var(--glass-border); margin: 10px 0;">
-                <p style="font-size: 0.8em; opacity: 0.7; text-align: center; margin: 0;">VerseFeed • Open Source Credits & Attributions</p>
+                <hr style="border: 0; border-top: 1px solid var(--glass-border); margin: 8px 0;">
+                <p style="font-size: 0.78em; opacity: 0.72; text-align: center; margin: 0;">As an Amazon Associate I earn from qualifying purchases.</p>
+                <p style="font-size: 0.78em; opacity: 0.65; text-align: center; margin: 0;">VerseFeed (TerraCota) • Credits &amp; Disclosures</p>
             </div>
         </div>
     </div>
@@ -400,8 +403,8 @@
                 </button>
                 <p style="font-size: 0.72rem; opacity: 0.55; text-align: center; margin: 2px 0 0 0; color: var(--text-color); line-height: 1.35;">
                     By continuing, you agree to our 
-                    <a href="https://utshow327.github.io/verse-feed/terms.html" target="_blank" rel="noopener noreferrer" style="color: var(--accent); text-decoration: underline;">Terms</a> & 
-                    <a href="https://utshow327.github.io/verse-feed/privacy.html" target="_blank" rel="noopener noreferrer" style="color: var(--accent); text-decoration: underline;">Privacy Policy</a>.
+                    <a href="https://utshow327.github.io/verse-feed/terms.html" onclick="return openSafeExternalLink(event, this.href)" target="_blank" rel="noopener noreferrer" style="color: var(--accent); text-decoration: underline;">Terms</a> &amp; 
+                    <a href="https://utshow327.github.io/verse-feed/privacy.html" onclick="return openSafeExternalLink(event, this.href)" target="_blank" rel="noopener noreferrer" style="color: var(--accent); text-decoration: underline;">Privacy Policy</a>.
                 </p>
             </div>
         </div>
@@ -523,9 +526,14 @@
                 <button class="premium-buy-pill" onclick="handlePremiumSubscribeClick()">
                     <span class="premium-buy-pill-text">Get Annual</span>
                 </button>
-                <button type="button" onclick="restorePurchases()" style="background: none; border: none; color: var(--text-color); opacity: 0.62; font-size: 0.78rem; margin-top: 8px; padding: 6px 12px; cursor: pointer; font-family: inherit; text-decoration: underline;">
+                <button type="button" onclick="restorePurchases()" style="background: none; border: none; color: var(--text-color); opacity: 0.68; font-size: 0.78rem; margin-top: 2px; padding: 4px 12px; cursor: pointer; font-family: inherit; text-decoration: underline;">
                     Restore Purchases
                 </button>
+                <p style="margin: 0; font-size: 0.68rem; line-height: 1.35; opacity: 0.56; text-align: center; color: var(--text-color);">
+                    Auto-renews via Google Play unless cancelled 24h before period ends. Cancel anytime in Play Store.
+                    <a href="https://utshow327.github.io/verse-feed/terms.html" onclick="return openSafeExternalLink(event, this.href)" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">Terms</a> •
+                    <a href="https://utshow327.github.io/verse-feed/privacy.html" onclick="return openSafeExternalLink(event, this.href)" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: underline;">Privacy</a>
+                </p>
             </div>
         </div>
     </div>
@@ -541,7 +549,7 @@
     <div id="radial-overlay" class="radial-overlay"></div>
     <script src="libs/localforage.min.js"></script>
     <script src="libs/html2canvas.min.js"></script>
-    <script src="script_v14.js?v=612"></script>
+    <script src="script_v14.js?v=613"></script>
 
 
 
