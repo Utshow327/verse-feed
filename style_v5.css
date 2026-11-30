@@ -1983,9 +1983,9 @@ h2 {
 /* Global Religion Toggle Buttons in Settings */
 #global-religion-toggles {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
-    width: 90%;
+    width: 100%;
     max-width: 600px;
     margin: 20px auto;
     padding: 10px 0;
@@ -1999,13 +1999,16 @@ h2 {
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.95rem;
+    font-size: clamp(0.76rem, 2.8vw, 0.95rem);
     font-weight: 500;
     cursor: pointer;
     transition: all 0.2s ease;
     opacity: 0.6;
-    padding: 8px;
+    padding: 6px;
     text-align: center;
+    min-width: 0;
+    overflow: hidden;
+    word-break: break-word;
 }
 .global-rel-btn.active {
     background: var(--text-color);
@@ -2015,6 +2018,22 @@ h2 {
 }
 #dark-mode-toggle, #language-toggle-btn {
     aspect-ratio: 1;
+}
+@media (max-width: 400px) {
+    .settings-unified-bar .bar-left-controls,
+    .settings-unified-bar .bar-right-controls {
+        padding: 0 6px !important;
+        gap: 6px !important;
+    }
+    #settings-music-controls > div:last-child {
+        width: 108px !important;
+    }
+    #voice-scroll-wheel-container {
+        width: 60px;
+    }
+    #global-religion-toggles {
+        gap: 9px;
+    }
 }
 
 

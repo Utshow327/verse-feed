@@ -49,11 +49,21 @@ import java.util.Iterator;
 
 public class MainActivity extends BridgeActivity {
     private Boolean currentAppearanceLight = null;
-    private NativeAd currentNativeAd = null;
-    private NativeAd standbyNativeAd = null;
+    private volatile NativeAd currentNativeAd = null;
+    private volatile NativeAd standbyNativeAd = null;
+    private volatile String currentNativeAdSlotId = null;
+    private NativeAd boundNativeAd = null;
+    private Boolean boundOverlayDarkTheme = null;
+    private int lastOverlayLeftPx = -1;
+    private int lastOverlayTopPx = -1;
+    private int lastOverlayWidthPx = -1;
+    private int lastOverlayHeightPx = -1;
+
     private SwipeableNativeAdFrame nativeAdOverlayWrapper = null;
     private NativeAdView nativeAdView = null;
     private LinearLayout nativeAdInnerLayout = null;
+    private LinearLayout nativeAdHeaderRow = null;
+    private LinearLayout nativeAdHeaderTextCol = null;
     private TextView nativeAdBadgeView = null;
     private MediaView nativeAdMediaView = null;
     private ImageView nativeAdIconView = null;
@@ -63,9 +73,9 @@ public class MainActivity extends BridgeActivity {
     private Button nativeAdCtaView = null;
 
     private static final String NATIVE_AD_LIVE_UNIT_ID = "ca-app-pub-5829734517659644/6990835162";
-    private boolean isMobileAdsInitialized = false;
-    private boolean isAdLoading = false;
-    private boolean pendingPreloadRequest = false;
+    private volatile boolean isMobileAdsInitialized = false;
+    private volatile boolean isAdLoading = false;
+    private volatile boolean pendingPreloadRequest = false;
     private FirebaseAnalytics firebaseAnalytics;
 
     @Override
@@ -138,23 +148,32 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @JavascriptInterface
-                public boolean activateNextNativeAd() {
-                    if (standbyNativeAd != null) {
-                        final NativeAd adToDisplay = standbyNativeAd;
-                        standbyNativeAd = null;
-                        MainActivity.this.runOnUiThread(() -> {
-                            if (currentNativeAd != null && currentNativeAd != adToDisplay) {
-                                currentNativeAd.destroy();
-                            }
+                public boolean activateNativeAdForSlot(String slotId) {
+                    synchronized (MainActivity.this) {
+                        if (slotId != null && !slotId.isEmpty() && slotId.equals(currentNativeAdSlotId) && currentNativeAd != null) {
+                            final NativeAd sameSlotAd = currentNativeAd;
+                            MainActivity.this.runOnUiThread(() -> {
+                                if (boundNativeAd != sameSlotAd) {
+                                    bindNativeAdToVisibleOverlay(sameSlotAd);
+                                }
+                            });
+                            return true;
+                        }
+                        if (standbyNativeAd != null) {
+                            final NativeAd adToDisplay = standbyNativeAd;
+                            final NativeAd oldAd = currentNativeAd;
+                            standbyNativeAd = null;
                             currentNativeAd = adToDisplay;
-                            bindNativeAdToVisibleOverlay(currentNativeAd);
-                            logSimpleEvent("native_ad_shown", "native");
-                        });
-                        return true;
-                    }
-                    if (currentNativeAd != null) {
-                        MainActivity.this.runOnUiThread(() -> bindNativeAdToVisibleOverlay(currentNativeAd));
-                        return true;
+                            currentNativeAdSlotId = (slotId != null && !slotId.isEmpty()) ? slotId : ("slot_" + System.currentTimeMillis());
+                            MainActivity.this.runOnUiThread(() -> {
+                                bindNativeAdToVisibleOverlay(adToDisplay);
+                                if (oldAd != null && oldAd != adToDisplay) {
+                                    try { oldAd.destroy(); } catch (Exception ignored) {}
+                                }
+                                logSimpleEvent("native_ad_shown", "native");
+                            });
+                            return true;
+                        }
                     }
                     MainActivity.this.runOnUiThread(() -> {
                         if (isMobileAdsInitialized) preloadNextNativeAd();
@@ -164,16 +183,26 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @JavascriptInterface
+                public boolean activateNextNativeAd() {
+                    return activateNativeAdForSlot(null);
+                }
+
+                @JavascriptInterface
                 public void showNativeAdOverlay(float cssLeft, float cssTop, float cssWidth, float cssHeight, boolean isDarkTheme) {
                     MainActivity.this.runOnUiThread(() -> {
                         try {
-                            if (currentNativeAd == null || bridge == null || bridge.getWebView() == null) {
+                            final NativeAd ad = currentNativeAd;
+                            if (ad == null || bridge == null || bridge.getWebView() == null) {
                                 hideNativeAdOverlayInternal();
                                 return;
                             }
                             ensureNativeAdOverlayCreated();
-                            applyNativeAdOverlayTheme(isDarkTheme);
-                            bindNativeAdToVisibleOverlay(currentNativeAd);
+                            if (boundOverlayDarkTheme == null || boundOverlayDarkTheme.booleanValue() != isDarkTheme) {
+                                applyNativeAdOverlayTheme(isDarkTheme);
+                            }
+                            if (boundNativeAd != ad) {
+                                bindNativeAdToVisibleOverlay(ad);
+                            }
 
                             WebView wv = bridge.getWebView();
                             float density = getResources().getDisplayMetrics().density;
@@ -184,18 +213,32 @@ public class MainActivity extends BridgeActivity {
                             int[] rootLoc = new int[2];
                             contentRoot.getLocationInWindow(rootLoc);
 
-                            int leftPx = Math.round((wvLoc[0] - rootLoc[0]) + (cssLeft * density));
-                            int topPx = Math.round((wvLoc[1] - rootLoc[1]) + (cssTop * density));
+                            int leftPx = Math.max(0, Math.round((wvLoc[0] - rootLoc[0]) + (cssLeft * density)));
+                            int topPx = Math.max(0, Math.round((wvLoc[1] - rootLoc[1]) + (cssTop * density)));
                             int widthPx = Math.max(dp(200), Math.round(cssWidth * density));
                             int heightPx = Math.max(dp(180), Math.round(cssHeight * density));
 
-                            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(widthPx, heightPx);
-                            lp.leftMargin = Math.max(0, leftPx);
-                            lp.topMargin = Math.max(0, topPx);
-                            nativeAdOverlayWrapper.setLayoutParams(lp);
-                            nativeAdOverlayWrapper.setAlpha(1.0f);
-                            nativeAdOverlayWrapper.setVisibility(View.VISIBLE);
-                            nativeAdOverlayWrapper.bringToFront();
+                            boolean geomChanged = Math.abs(leftPx - lastOverlayLeftPx) > 1
+                                || Math.abs(topPx - lastOverlayTopPx) > 1
+                                || Math.abs(widthPx - lastOverlayWidthPx) > 1
+                                || Math.abs(heightPx - lastOverlayHeightPx) > 1;
+
+                            if (geomChanged) {
+                                lastOverlayLeftPx = leftPx;
+                                lastOverlayTopPx = topPx;
+                                lastOverlayWidthPx = widthPx;
+                                lastOverlayHeightPx = heightPx;
+                                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(widthPx, heightPx);
+                                lp.leftMargin = leftPx;
+                                lp.topMargin = topPx;
+                                nativeAdOverlayWrapper.setLayoutParams(lp);
+                            }
+
+                            if (nativeAdOverlayWrapper.getVisibility() != View.VISIBLE) {
+                                nativeAdOverlayWrapper.setAlpha(1.0f);
+                                nativeAdOverlayWrapper.setVisibility(View.VISIBLE);
+                                nativeAdOverlayWrapper.bringToFront();
+                            }
                         } catch (Exception e) {
                             e.printStackTrace();
                         }
@@ -285,23 +328,45 @@ public class MainActivity extends BridgeActivity {
 
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
-            if (!isHorizontalSwipe) return super.onTouchEvent(ev);
-            if (ev.getActionMasked() == MotionEvent.ACTION_UP || ev.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                float deltaX = ev.getRawX() - downX;
-                isHorizontalSwipe = false;
-                if (Math.abs(deltaX) > swipeSlopPx) {
-                    hideNativeAdOverlayInternal();
-                    final int step = deltaX < 0 ? 1 : -1;
-                    if (bridge != null && bridge.getWebView() != null) {
-                        bridge.getWebView().evaluateJavascript(
-                            "if(typeof window.advanceFeedFromNative==='function'){window.advanceFeedFromNative(" + step + ");}",
-                            null
-                        );
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = ev.getRawX();
+                    downY = ev.getRawY();
+                    isHorizontalSwipe = false;
+                    // Consume touch on empty non-clickable card padding without triggering accidental ad clicks,
+                    // while keeping SwipeableNativeAdFrame in the gesture stream so horizontal swipes work anywhere.
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!isHorizontalSwipe) {
+                        float dx = Math.abs(ev.getRawX() - downX);
+                        float dy = Math.abs(ev.getRawY() - downY);
+                        if (dx > swipeSlopPx && dx > dy * 1.35f) {
+                            isHorizontalSwipe = true;
+                        }
                     }
-                }
-                return true;
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (isHorizontalSwipe) {
+                        float deltaX = ev.getRawX() - downX;
+                        isHorizontalSwipe = false;
+                        if (Math.abs(deltaX) > swipeSlopPx) {
+                            hideNativeAdOverlayInternal();
+                            final int step = deltaX < 0 ? 1 : -1;
+                            if (bridge != null && bridge.getWebView() != null) {
+                                bridge.getWebView().evaluateJavascript(
+                                    "if(typeof window.advanceFeedFromNative==='function'){window.advanceFeedFromNative(" + step + ");}",
+                                    null
+                                );
+                            }
+                        }
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    isHorizontalSwipe = false;
+                    return true;
+                default:
+                    return super.onTouchEvent(ev);
             }
-            return true;
         }
     }
 
@@ -321,7 +386,7 @@ public class MainActivity extends BridgeActivity {
         nativeAdInnerLayout = new LinearLayout(this);
         nativeAdInnerLayout.setOrientation(LinearLayout.VERTICAL);
         nativeAdInnerLayout.setGravity(Gravity.CENTER);
-        nativeAdInnerLayout.setPadding(dp(18), dp(28), dp(18), dp(12));
+        nativeAdInnerLayout.setPadding(dp(16), dp(28), dp(16), dp(10));
         nativeAdInnerLayout.setLayoutParams(new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -339,69 +404,93 @@ public class MainActivity extends BridgeActivity {
             Gravity.TOP | Gravity.START
         );
         badgeLp.leftMargin = dp(10);
-        badgeLp.topMargin = dp(8);
+        badgeLp.topMargin = dp(7);
         nativeAdBadgeView.setLayoutParams(badgeLp);
 
+        // MediaView >= 120dp height (124dp) per AdMob Native Video/Media policy
         nativeAdMediaView = new MediaView(this);
         LinearLayout.LayoutParams mediaLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(128)
+            dp(124)
         );
-        mediaLp.bottomMargin = dp(10);
+        mediaLp.bottomMargin = dp(8);
         nativeAdMediaView.setLayoutParams(mediaLp);
         nativeAdMediaView.setVisibility(View.GONE);
         nativeAdInnerLayout.addView(nativeAdMediaView);
 
+        // Compact header row (Icon + Headline + Advertiser) so MediaView + Text + CTA never clip on compact phones
+        nativeAdHeaderRow = new LinearLayout(this);
+        nativeAdHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
+        nativeAdHeaderRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams headerRowLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        headerRowLp.bottomMargin = dp(8);
+        nativeAdHeaderRow.setLayoutParams(headerRowLp);
+
         nativeAdIconView = new ImageView(this);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(48), dp(48));
-        iconLp.bottomMargin = dp(8);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        iconLp.rightMargin = dp(10);
         nativeAdIconView.setLayoutParams(iconLp);
         nativeAdIconView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         nativeAdIconView.setClipToOutline(true);
-        nativeAdInnerLayout.addView(nativeAdIconView);
+        nativeAdHeaderRow.addView(nativeAdIconView);
+
+        nativeAdHeaderTextCol = new LinearLayout(this);
+        nativeAdHeaderTextCol.setOrientation(LinearLayout.VERTICAL);
+        nativeAdHeaderTextCol.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        LinearLayout.LayoutParams textColLp = new LinearLayout.LayoutParams(
+            0,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            1.0f
+        );
+        nativeAdHeaderTextCol.setLayoutParams(textColLp);
 
         nativeAdHeadlineView = new TextView(this);
         LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        headLp.bottomMargin = dp(6);
+        headLp.bottomMargin = dp(2);
         nativeAdHeadlineView.setLayoutParams(headLp);
-        nativeAdHeadlineView.setGravity(Gravity.CENTER);
+        nativeAdHeadlineView.setGravity(Gravity.START);
         nativeAdHeadlineView.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        nativeAdHeadlineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        nativeAdHeadlineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         nativeAdHeadlineView.setMaxLines(2);
         nativeAdHeadlineView.setEllipsize(TextUtils.TruncateAt.END);
-        nativeAdHeadlineView.setLineSpacing(dp(3), 1.0f);
-        nativeAdInnerLayout.addView(nativeAdHeadlineView);
+        nativeAdHeadlineView.setLineSpacing(dp(2), 1.0f);
+        nativeAdHeaderTextCol.addView(nativeAdHeadlineView);
 
         nativeAdAdvertiserView = new TextView(this);
         LinearLayout.LayoutParams advLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        advLp.bottomMargin = dp(12);
         nativeAdAdvertiserView.setLayoutParams(advLp);
-        nativeAdAdvertiserView.setGravity(Gravity.CENTER);
+        nativeAdAdvertiserView.setGravity(Gravity.START);
         nativeAdAdvertiserView.setTypeface(Typeface.SERIF, Typeface.NORMAL);
-        nativeAdAdvertiserView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        nativeAdAdvertiserView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         nativeAdAdvertiserView.setMaxLines(1);
         nativeAdAdvertiserView.setEllipsize(TextUtils.TruncateAt.END);
-        nativeAdInnerLayout.addView(nativeAdAdvertiserView);
+        nativeAdHeaderTextCol.addView(nativeAdAdvertiserView);
+
+        nativeAdHeaderRow.addView(nativeAdHeaderTextCol);
+        nativeAdInnerLayout.addView(nativeAdHeaderRow);
 
         nativeAdBodyView = new TextView(this);
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        bodyLp.bottomMargin = dp(18);
+        bodyLp.bottomMargin = dp(12);
         nativeAdBodyView.setLayoutParams(bodyLp);
         nativeAdBodyView.setGravity(Gravity.CENTER);
         nativeAdBodyView.setTypeface(Typeface.SERIF, Typeface.NORMAL);
-        nativeAdBodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        nativeAdBodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         nativeAdBodyView.setMaxLines(4);
         nativeAdBodyView.setEllipsize(TextUtils.TruncateAt.END);
-        nativeAdBodyView.setLineSpacing(dp(4), 1.0f);
+        nativeAdBodyView.setLineSpacing(dp(3), 1.0f);
         nativeAdInnerLayout.addView(nativeAdBodyView);
 
         nativeAdCtaView = new Button(this);
@@ -411,9 +500,9 @@ public class MainActivity extends BridgeActivity {
         );
         nativeAdCtaView.setLayoutParams(ctaLp);
         nativeAdCtaView.setAllCaps(false);
-        nativeAdCtaView.setMinHeight(dp(44));
-        nativeAdCtaView.setPadding(dp(30), dp(10), dp(30), dp(10));
-        nativeAdCtaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        nativeAdCtaView.setMinHeight(dp(40));
+        nativeAdCtaView.setPadding(dp(28), dp(8), dp(28), dp(8));
+        nativeAdCtaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         nativeAdCtaView.setTypeface(Typeface.SERIF, Typeface.BOLD);
         nativeAdInnerLayout.addView(nativeAdCtaView);
 
@@ -435,6 +524,7 @@ public class MainActivity extends BridgeActivity {
 
     private void applyNativeAdOverlayTheme(boolean isDarkTheme) {
         if (nativeAdView == null) return;
+        boundOverlayDarkTheme = isDarkTheme;
         int bgColor = isDarkTheme ? Color.parseColor("#1E1D1B") : Color.parseColor("#E6E4DF");
         int primaryText = isDarkTheme ? Color.parseColor("#E6E4DF") : Color.parseColor("#1E1D1B");
         int mutedText = isDarkTheme ? Color.parseColor("#BCAE9E") : Color.parseColor("#665D55");
@@ -449,7 +539,7 @@ public class MainActivity extends BridgeActivity {
 
         GradientDrawable iconBg = new GradientDrawable();
         iconBg.setColor(Color.TRANSPARENT);
-        iconBg.setCornerRadius(dp(14));
+        iconBg.setCornerRadius(dp(10));
         nativeAdIconView.setBackground(iconBg);
 
         GradientDrawable ctaDrawable = new GradientDrawable();
@@ -476,6 +566,7 @@ public class MainActivity extends BridgeActivity {
     private void bindNativeAdToVisibleOverlay(NativeAd ad) {
         if (ad == null) return;
         ensureNativeAdOverlayCreated();
+        boundNativeAd = ad;
 
         boolean hasMedia = ad.getMediaContent() != null &&
             (ad.getMediaContent().hasVideoContent() || (ad.getImages() != null && !ad.getImages().isEmpty()));
@@ -488,12 +579,17 @@ public class MainActivity extends BridgeActivity {
             nativeAdBodyView.setMaxLines(4);
         }
 
-        if (ad.getIcon() != null && ad.getIcon().getDrawable() != null) {
+        boolean hasIcon = ad.getIcon() != null && ad.getIcon().getDrawable() != null;
+        if (hasIcon) {
             Drawable drawable = ad.getIcon().getDrawable();
             nativeAdIconView.setImageDrawable(drawable);
             nativeAdIconView.setVisibility(View.VISIBLE);
+            nativeAdHeadlineView.setGravity(Gravity.START);
+            nativeAdAdvertiserView.setGravity(Gravity.START);
         } else {
             nativeAdIconView.setVisibility(View.GONE);
+            nativeAdHeadlineView.setGravity(Gravity.CENTER);
+            nativeAdAdvertiserView.setGravity(Gravity.CENTER);
         }
 
         nativeAdHeadlineView.setText(ad.getHeadline() != null ? ad.getHeadline() : "");
@@ -673,6 +769,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         hideNativeAdOverlayInternal();
+        boundNativeAd = null;
+        currentNativeAdSlotId = null;
         if (currentNativeAd != null) {
             try { currentNativeAd.destroy(); } catch (Exception ignored) {}
             currentNativeAd = null;

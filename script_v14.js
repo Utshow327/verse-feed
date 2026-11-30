@@ -1,5 +1,9 @@
 // --- Verified Premium System & Anti-Tamper Protection ---
 let _isPremiumUser = false;
+let _adSlotSeq = 0;
+function createAdCardItem() {
+    return { isAd: true, adSlotId: 'adslot_' + (++_adSlotSeq) };
+}
 try { localStorage.removeItem('isPremiumUser'); } catch(e){}
 
 function _setVerifiedPremium(status) {
@@ -38,7 +42,7 @@ function _setVerifiedPremium(status) {
                     const rebuiltTail = [];
                     for (const item of upcomingReal) {
                         if (gapCounter >= gapTarget) {
-                            rebuiltTail.push({ isAd: true });
+                            rebuiltTail.push(createAdCardItem());
                             gapCounter = 0;
                             gapTarget = getNextAdGap();
                         }
@@ -31527,6 +31531,17 @@ let isRewardedInterstitialReady = false;
 let isRewardedInterstitialLoading = false;
 let usedAdMobFallbackTest = false;
 let pendingRewardVerse = null;
+let _earnedInfoReward = false;
+let _rewardFallbackTimer = null;
+
+function resetInfoWatchBtn() {
+    const watchBtn = document.querySelector('.info-reward-watch-btn');
+    if (watchBtn) {
+        watchBtn.style.opacity = '1';
+        watchBtn.style.pointerEvents = 'auto';
+        watchBtn.innerText = typeof t === 'function' ? (t('Watch Ad') || 'Watch Ad') : 'Watch Ad';
+    }
+}
 
 async function initAdMob() {
     if (isAdMobInitialized) return;
@@ -31549,16 +31564,31 @@ async function initAdMob() {
         AdMob.addListener('onRewardedInterstitialAdFailedToShow', () => {
             isRewardedInterstitialReady = false;
             isRewardedInterstitialLoading = false;
+            if (_rewardFallbackTimer) { clearTimeout(_rewardFallbackTimer); _rewardFallbackTimer = null; }
+            resetInfoWatchBtn();
+            grantInfoReward(false);
+        });
+        AdMob.addListener('onRewardedInterstitialAdReward', () => {
+            _earnedInfoReward = true;
+            if (_rewardFallbackTimer) clearTimeout(_rewardFallbackTimer);
+            // Safety fallback in case Dismissed callback is delayed on custom Android ROMs
+            _rewardFallbackTimer = setTimeout(() => {
+                _rewardFallbackTimer = null;
+                if (_earnedInfoReward) {
+                    _earnedInfoReward = false;
+                    resetInfoWatchBtn();
+                    grantInfoReward(true);
+                }
+            }, 15000);
         });
         AdMob.addListener('onRewardedInterstitialAdDismissed', () => {
             isRewardedInterstitialReady = false;
-        });
-        AdMob.addListener('onRewardedInterstitialAdReward', () => {
-            grantInfoReward();
-        });
-        AdMob.addListener('onInterstitialAdDismissed', () => {
-            grantInfoReward();
-            isRewardedInterstitialReady = false;
+            if (_rewardFallbackTimer) { clearTimeout(_rewardFallbackTimer); _rewardFallbackTimer = null; }
+            resetInfoWatchBtn();
+            if (_earnedInfoReward) {
+                _earnedInfoReward = false;
+                grantInfoReward(true);
+            }
         });
         // Do NOT blindly preload on app boot (prevents wasted matched requests & boosts AdMob Show Rate)
     } catch(e) {
@@ -31592,14 +31622,24 @@ async function showRewardedInterstitialAd() {
     if (!isRewardedInterstitialReady) {
         await preloadRewardedInterstitialAd(false);
     }
+    if (!isRewardedInterstitialReady) {
+        return false;
+    }
 
     try {
-        await AdMob.showRewardInterstitialAd();
+        // Note: In @capacitor-community/admob v8, showRewardInterstitialAd() only resolves its Promise
+        // when OnUserEarnedReward fires, and NEVER resolves/rejects if the user closes the ad early!
+        // Therefore, do NOT await this Promise indefinitely — lifecycle is handled via Dismissed / Rewarded / FailedToShow listeners.
+        AdMob.showRewardInterstitialAd().catch((err) => {
+            console.warn('showRewardedInterstitialAd async error:', err);
+            isRewardedInterstitialReady = false;
+            resetInfoWatchBtn();
+            grantInfoReward(false);
+        });
         return true;
     } catch(err) {
         console.warn('showRewardedInterstitialAd error:', err);
         isRewardedInterstitialReady = false;
-        preloadRewardedInterstitialAd(false);
         return false;
     }
 }
@@ -31621,16 +31661,12 @@ function resetInfoAdCycle() {
 
 function openInfoRewardModal(targetVerse) {
     pendingRewardVerse = targetVerse;
+    _earnedInfoReward = false;
     if (typeof hideNativeAdOverlay === 'function') hideNativeAdOverlay();
     trackEvent('reward_ad_prompt_shown', { religion: (targetVerse && targetVerse.religion) || '' });
     const modal = document.getElementById('info-reward-modal');
     if (modal) {
-        const watchBtn = modal.querySelector('.info-reward-watch-btn');
-        if (watchBtn) {
-            watchBtn.style.opacity = '1';
-            watchBtn.style.pointerEvents = 'auto';
-            watchBtn.innerText = 'Watch Ad';
-        }
+        resetInfoWatchBtn();
         modal.classList.remove('hidden');
     }
     preloadRewardedInterstitialAd(usedAdMobFallbackTest);
@@ -31640,14 +31676,11 @@ function closeInfoRewardModal(event) {
     if (event) {
         try { event.stopPropagation(); } catch(e){}
     }
+    if (_rewardFallbackTimer) { clearTimeout(_rewardFallbackTimer); _rewardFallbackTimer = null; }
+    _earnedInfoReward = false;
     const modal = document.getElementById('info-reward-modal');
     if (modal) {
-        const watchBtn = modal.querySelector('.info-reward-watch-btn');
-        if (watchBtn) {
-            watchBtn.style.opacity = '1';
-            watchBtn.style.pointerEvents = 'auto';
-            watchBtn.innerText = 'Watch Ad';
-        }
+        resetInfoWatchBtn();
         modal.classList.add('hidden');
     }
     pendingRewardVerse = null;
@@ -31662,12 +31695,16 @@ function handleInfoGoPremium() {
     }
 }
 
-function grantInfoReward() {
+function grantInfoReward(wasRealAd = true) {
     const targetVerse = pendingRewardVerse;
+    if (!targetVerse) return;
     pendingRewardVerse = null;
     resetInfoAdCycle();
-    trackEvent('reward_ad_completed', { religion: (targetVerse && targetVerse.religion) || '' });
-    if (!targetVerse) return;
+    if (wasRealAd) {
+        trackEvent('reward_ad_completed', { religion: targetVerse.religion || '' });
+    } else {
+        trackEvent('reward_ad_nofill_fallback', { religion: targetVerse.religion || '' });
+    }
 
     let unlockedVerses = [];
     try {
@@ -31693,6 +31730,7 @@ function grantInfoReward() {
 
 async function handleWatchAdForInfo() {
     trackEvent('reward_ad_started', {});
+    _earnedInfoReward = false;
     const watchBtn = document.querySelector('.info-reward-watch-btn');
     if (watchBtn) {
         watchBtn.style.opacity = '0.6';
@@ -31704,22 +31742,19 @@ async function handleWatchAdForInfo() {
         const AdMob = window.Capacitor?.Plugins?.AdMob;
         if (!AdMob) {
             await new Promise(r => setTimeout(r, 400));
-            grantInfoReward();
+            resetInfoWatchBtn();
+            grantInfoReward(false);
             return;
         }
 
-        let showed = await showRewardedInterstitialAd();
+        const showed = await showRewardedInterstitialAd();
         if (!showed) {
-            grantInfoReward();
+            resetInfoWatchBtn();
+            grantInfoReward(false);
         }
     } catch(e) {
-        grantInfoReward();
-    } finally {
-        if (watchBtn) {
-            watchBtn.style.opacity = '1';
-            watchBtn.style.pointerEvents = 'auto';
-            watchBtn.innerText = 'Watch Ad';
-        }
+        resetInfoWatchBtn();
+        grantInfoReward(false);
     }
 }
 
@@ -32464,6 +32499,55 @@ window.addEventListener('resize', () => {
     if (typeof syncNativeAdOverlay === 'function') syncNativeAdOverlay();
 });
 
+function activateNativeAdSlotHelper(slotId) {
+    try {
+        if (window.AppSigner) {
+            if (typeof window.AppSigner.activateNativeAdForSlot === 'function') {
+                return Boolean(window.AppSigner.activateNativeAdForSlot(String(slotId || '')));
+            }
+            if (typeof window.AppSigner.activateNextNativeAd === 'function') {
+                return Boolean(window.AppSigner.activateNextNativeAd());
+            }
+        }
+    } catch (e) {}
+    return false;
+}
+
+function upgradeCenterAdCardIfReady(centerCard) {
+    if (!centerCard || isPremiumUser) return;
+    const curVerse = verseBatches && Array.isArray(verseBatches.general) ? verseBatches.general[currentVerseIndex.general || 0] : null;
+    if (!curVerse || !curVerse.isAd) return;
+    if (!curVerse.adSlotId) curVerse.adSlotId = 'adslot_' + (++_adSlotSeq);
+
+    if (!curVerse.nativeAdResolved) {
+        const activated = activateNativeAdSlotHelper(curVerse.adSlotId);
+        curVerse.nativeAdResolved = true;
+        curVerse.nativeAdActive = activated;
+        if (!activated && !curVerse.funnyLine) {
+            curVerse.funnyLine = getNextFunnyLine();
+        }
+    } else if (curVerse.nativeAdActive) {
+        // Re-bind same slot if user swiped back to this exact ad card
+        const stillAvailable = activateNativeAdSlotHelper(curVerse.adSlotId);
+        if (!stillAvailable) {
+            curVerse.nativeAdActive = false;
+            if (!curVerse.funnyLine) curVerse.funnyLine = getNextFunnyLine();
+        }
+    }
+
+    if (curVerse.nativeAdActive && centerCard.dataset.hasNativeAd !== '1') {
+        centerCard.dataset.hasNativeAd = '1';
+        const tag = centerCard.querySelector('.home-ad-tag');
+        if (tag) try { tag.remove(); } catch (e) {}
+        const textEl = centerCard.querySelector('.verse-text');
+        if (textEl) {
+            textEl.onclick = null;
+            textEl.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: stretch; text-align: center; flex: 1 1 auto; margin-bottom: 8px; padding: 2px 2px 4px 2px; width: 100%; box-sizing: border-box; overflow: hidden;';
+            textEl.innerHTML = '<div class="native-ad-overlay-slot" style="width: 100%; flex: 1; min-height: 220px; border-radius: 16px;"></div>';
+        }
+    }
+}
+
 function ensureFeedHasCard() {
     const stage = document.getElementById('feed-stage');
     if (!stage) return;
@@ -32484,10 +32568,15 @@ function ensureFeedHasCard() {
             anyCard.style.pointerEvents = 'auto';
             anyCard.style.zIndex = '10';
             anyCard.style.opacity = '1';
+            centerCard = anyCard;
         } else {
             console.warn('[VerseFeed] Feed stage empty - restoring current card');
             renderFeedCard(currentVerseIndex.general || 0, 'none');
+            centerCard = stage.querySelector('.verse-card.card-center');
         }
+    }
+    if (centerCard && !isDraggingFeed && !isFeedAnimating) {
+        upgradeCenterAdCardIfReady(centerCard);
     }
     syncNativeAdOverlay();
 }
@@ -32966,7 +33055,7 @@ function setupGestures() {
         const cardClicked = e.target.closest && e.target.closest('.verse-card.card-center');
         if (cardClicked) {
             const currentVerse = getVerseAtIndex(currentVerseIndex.general);
-            if (currentVerse) {
+            if (currentVerse && !currentVerse.isAd) {
                 selectVerse({ ...currentVerse, isManual: true }, 'feed', null);
             }
         } else {
@@ -35639,7 +35728,7 @@ function pushVersesWithAdCheck(newBatch) {
             // GUARANTEE: Never insert an ad until at least 4 real verses are already in the pool
             if (verseBatches.general.length >= 4) {
                 if (versesSinceLastAd >= nextAdGap) {
-                    verseBatches.general.push({ isAd: true });
+                    verseBatches.general.push(createAdCardItem());
                     versesSinceLastAd = 0;
                     nextAdGap = getNextAdGap();
                 }
@@ -36434,32 +36523,39 @@ function createFeedCardDOM(verse, initialPositionClass = 'card-center') {
     card.classList.add('verse-card', initialPositionClass);
 
     if (verse.isAd) {
-        // Resolve whether a real policy-compliant native AdMob overlay is ready for this slot
-        if (!verse.nativeAdResolved) {
-            let activated = false;
-            try {
-                if (window.AppSigner && typeof window.AppSigner.activateNextNativeAd === 'function') {
-                    activated = Boolean(window.AppSigner.activateNextNativeAd());
-                }
-            } catch(e) {}
+        if (!verse.adSlotId) verse.adSlotId = 'adslot_' + (++_adSlotSeq);
 
-            verse.nativeAdResolved = true;
-            if (activated) {
-                verse.nativeAdActive = true;
-            } else {
-                verse.nativeAdActive = false;
-                verse.funnyLine = getNextFunnyLine();
+        // Only consume a preloaded AdMob NativeAd when this card is actually rendered at center
+        // (never during a 7px neighbor peek/drag that might snap back!)
+        if (initialPositionClass === 'card-center') {
+            if (!verse.nativeAdResolved) {
+                const activated = activateNativeAdSlotHelper(verse.adSlotId);
+                verse.nativeAdResolved = true;
+                verse.nativeAdActive = activated;
+                if (!activated && !verse.funnyLine) {
+                    verse.funnyLine = getNextFunnyLine();
+                }
+            } else if (verse.nativeAdActive) {
+                const stillAvailable = activateNativeAdSlotHelper(verse.adSlotId);
+                if (!stillAvailable) {
+                    verse.nativeAdActive = false;
+                    if (!verse.funnyLine) verse.funnyLine = getNextFunnyLine();
+                }
             }
+        } else if (!verse.funnyLine) {
+            verse.funnyLine = getNextFunnyLine();
         }
+
+        const showLiveNative = !!(initialPositionClass === 'card-center' && verse.nativeAdActive);
 
         card.classList.add('premium-ad-card');
         card.style.position = 'relative';
-        if (verse.nativeAdActive) {
+        if (showLiveNative) {
             card.dataset.hasNativeAd = '1';
         }
 
         // Top-Left subtle "Ad" tag for house fallback card (real NativeAdView renders its own compliant Ad badge inside)
-        if (!verse.nativeAdActive) {
+        if (!showLiveNative) {
             const tagEl = document.createElement('span');
             tagEl.className = 'home-ad-tag';
             tagEl.style.cssText = 'position: absolute; top: 18px; left: 22px; font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.8px; opacity: 0.5; font-weight: 600; color: var(--text-color); pointer-events: none;';
@@ -36475,18 +36571,15 @@ function createFeedCardDOM(verse, initialPositionClass = 'card-center') {
         // Middle Content Container
         const textEl = document.createElement('div');
         textEl.classList.add('verse-text');
-        textEl.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; flex-grow: 1; padding: 36px 14px 12px 14px; width: 100%; box-sizing: border-box;';
-        
-        if (verse.nativeAdActive) {
+        if (showLiveNative) {
             // Real Android NativeAdView mounts visibly ON TOP of this slot (100% alpha, genuine taps + AdChoices)
+            textEl.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: stretch; text-align: center; flex: 1 1 auto; margin-bottom: 8px; padding: 2px 2px 4px 2px; width: 100%; box-sizing: border-box; overflow: hidden;';
             const slotEl = document.createElement('div');
             slotEl.className = 'native-ad-overlay-slot';
-            slotEl.style.cssText = 'width: 100%; flex: 1; min-height: 240px; border-radius: 16px;';
+            slotEl.style.cssText = 'width: 100%; flex: 1; min-height: 220px; border-radius: 16px;';
             textEl.appendChild(slotEl);
         } else {
-            textEl.style.cursor = 'pointer';
-            textEl.style.justifyContent = 'center';
-            textEl.style.padding = '20px 24px';
+            textEl.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; flex-grow: 1; margin-bottom: 16px; padding: 20px 24px; width: 100%; box-sizing: border-box; cursor: pointer;';
             textEl.onclick = (e) => {
                 if (e) e.stopPropagation();
                 openPremiumModal();
@@ -36646,16 +36739,19 @@ function handleAudioForNewVerse(newVerse) {
             autoMode = true;
         }, 260);
     } else if (newVerse && newVerse.isAd) {
-        if (!newVerse.funnyLine) {
-            newVerse.funnyLine = getNextFunnyLine();
+        let adSpokenText = "Sponsored.";
+        if (!newVerse.nativeAdActive) {
+            if (!newVerse.funnyLine) {
+                newVerse.funnyLine = getNextFunnyLine();
+            }
+            adSpokenText = "VerseFeed Premium. " + newVerse.funnyLine;
         }
-        const adSpokenText = "VerseFeed Premium. " + newVerse.funnyLine;
         clearTimeout(pendingPlayVerseTimeout);
         pendingPlayVerseTimeout = setTimeout(() => {
             if (myGenId !== currentGenerationId) return;
             playText(adSpokenText, 'feed');
             autoMode = true;
-        }, 100);
+        }, 120);
     }
 }
 
@@ -36683,6 +36779,10 @@ function nextCard(isAuto = false) {
     renderFeedCard(currentVerseIndex.general, 'next');
 
     const newVerse = getVerseAtIndex(currentVerseIndex.general);
+    if (!isAuto && newVerse && !newVerse.isAd) {
+        trackEvent('verse_viewed', { religion: newVerse.religion || '', book: newVerse.book || '' });
+        trackEngagedReaderMilestone('verse_swipe');
+    }
 
     if (isAuto || wasPlaying) {
         handleAudioForNewVerse(newVerse);
@@ -36709,6 +36809,10 @@ function prevCard() {
         if (typeof playScrollSound === 'function') try { playScrollSound(); } catch(e){}
         renderFeedCard(currentVerseIndex.general, 'prev');
         const newVerse = getVerseAtIndex(currentVerseIndex.general);
+        if (newVerse && !newVerse.isAd) {
+            trackEvent('verse_viewed', { religion: newVerse.religion || '', book: newVerse.book || '' });
+            trackEngagedReaderMilestone('verse_swipe');
+        }
         if (wasPlaying) {
             handleAudioForNewVerse(newVerse);
         } else {
@@ -39998,8 +40102,9 @@ function handlePillLeftAction(e) {
     if (!selectedVerse) {
         const isFeed = document.getElementById('verse-feed').classList.contains('active-section');
         const isBook = document.getElementById('read-books').classList.contains('active-section');
-        if (isFeed && typeof currentFeedIndex !== 'undefined' && verseBatches.general && verseBatches.general[currentFeedIndex]) {
-            selectedVerse = verseBatches.general[currentFeedIndex];
+        const curFeedItem = (isFeed && verseBatches.general) ? verseBatches.general[currentVerseIndex.general || 0] : null;
+        if (curFeedItem && !curFeedItem.isAd) {
+            selectedVerse = curFeedItem;
         } else if (isBook && typeof currentBookObj !== 'undefined' && lastSelectedBookVerse) {
             selectedVerse = lastSelectedBookVerse;
         }
@@ -40169,10 +40274,13 @@ function handlePillPlay(e) {
                 const currentVerseObj = getVerseAtIndex(currentVerseIndex.general);
                 if (currentVerseObj) {
                     if (currentVerseObj.isAd) {
-                        if (!currentVerseObj.funnyLine) {
-                            currentVerseObj.funnyLine = getNextFunnyLine();
+                        let adSpokenText = "Sponsored.";
+                        if (!currentVerseObj.nativeAdActive) {
+                            if (!currentVerseObj.funnyLine) {
+                                currentVerseObj.funnyLine = getNextFunnyLine();
+                            }
+                            adSpokenText = "VerseFeed Premium. " + currentVerseObj.funnyLine;
                         }
-                        const adSpokenText = "VerseFeed Premium. " + currentVerseObj.funnyLine;
                         playText(adSpokenText, 'feed');
                         autoMode = true;
                     } else {
@@ -41693,6 +41801,10 @@ function closeDeleteAccountModal(e) {
 function executeDeleteAccount() {
     if (!googleUser) return;
     closeDeleteAccountModal();
+    if (firestoreUnsubscribe) {
+        try { firestoreUnsubscribe(); } catch(e) {}
+        firestoreUnsubscribe = null;
+    }
 
     const userSub = googleUser.sub;
     const profileKey = 'account_' + userSub;
@@ -41705,6 +41817,19 @@ function executeDeleteAccount() {
         googleUser = null;
         try { originalRemoveItem.call(localStorage, 'googleUser'); } catch(e) {}
         googleAccessToken = null;
+        _setVerifiedPremium(false);
+        try { localStorage.removeItem('isPremiumUser'); } catch(e) {}
+        setAnalyticsUserId('');
+        try {
+            const Purchases = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Purchases) || window.Purchases;
+            if (Purchases && typeof Purchases.logOut === 'function') {
+                window._rcLoggedInUid = null;
+                Purchases.logOut().catch(() => {});
+            }
+        } catch(e) {}
+        if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.FirebaseAuthentication) {
+            try { window.Capacitor.Plugins.FirebaseAuthentication.signOut().catch(() => {}); } catch(e) {}
+        }
         switchProfile('guest');
         closeUserProfileModal();
         updateUserUI();
@@ -42278,22 +42403,44 @@ async function handlePremiumSubscribeClick(e) {
 }
 
 async function restorePurchases() {
+    const activeProfile = (typeof getActiveProfileId === 'function') ? getActiveProfileId() : 'guest';
+    const currentUid = (typeof getFirebaseCurrentUid === 'function') ? getFirebaseCurrentUid() : null;
+    if (!currentUid || activeProfile === 'guest') {
+        closePremiumModal();
+        openEmailAuthModal('signin');
+        showToast("Sign in to restore your subscription");
+        return;
+    }
     try {
         const Purchases = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Purchases) || window.Purchases;
-        if (Purchases) {
-            const customerInfo = await Purchases.restorePurchases();
-            const hasActive = _applyRevenueCatCustomerInfo(customerInfo, false);
-            if (hasActive) {
-                closePremiumModal();
-                updateTogglesUI();
-                buildSettings();
-                showToast("Purchases restored");
-            } else {
-                showToast("No active subscription found");
-            }
+        if (!Purchases) {
+            showToast("Restore Purchases is available in the Android app");
+            return;
+        }
+        showToast("Restoring purchases...");
+        if (!window._rcConfigured) {
+            await Purchases.configure({ apiKey: 'goog_oaXBzDwHBvBaJzSuIZbFuuvwkLM' });
+            window._rcConfigured = true;
+        }
+        if (window._rcLoggedInUid !== String(currentUid) && typeof Purchases.logIn === 'function') {
+            try {
+                await Purchases.logIn({ appUserID: String(currentUid) });
+                window._rcLoggedInUid = String(currentUid);
+            } catch (loginErr) {}
+        }
+        const customerInfo = await Purchases.restorePurchases();
+        const hasActive = _applyRevenueCatCustomerInfo(customerInfo, false);
+        if (hasActive) {
+            closePremiumModal();
+            updateTogglesUI();
+            buildSettings();
+            showToast("Purchases restored");
+        } else {
+            showToast("No active subscription found");
         }
     } catch (e) {
         console.error("Restore purchases error:", e);
+        showToast("Could not restore purchases. Check internet connection.");
     }
 }
 
@@ -42303,16 +42450,23 @@ window.addEventListener('load', async () => {
 });
 
 
-// --- Direct Google Drive Redirect & Offline Auto Guest ---
-
-// Auto Guest login when offline
+// --- Offline / Online Account & Premium Preservation ---
+// Keep signed-in profile, saved folders, and offline RevenueCat Premium intact during temporary Wi-Fi/mobile drops
 window.addEventListener('offline', () => {
-    if (googleUser) {
+    if (googleUser && googleUser.sub) {
         saveStateToProfile('account_' + googleUser.sub);
-        googleUser = null;
-        loadStateFromProfile('guest');
-        updateUserUI();
-        showToast('Offline: Guest mode');
+    }
+});
+
+window.addEventListener('online', () => {
+    const uid = (typeof getFirebaseCurrentUid === 'function') ? getFirebaseCurrentUid() : null;
+    if (uid) {
+        if (typeof loadUserDataFromFirestore === 'function') {
+            loadUserDataFromFirestore(uid).catch(() => {});
+        }
+        if (typeof refreshRevenueCatStatus === 'function') {
+            refreshRevenueCatStatus(true, false).catch(() => {});
+        }
     }
 });
 
@@ -42351,7 +42505,7 @@ document.addEventListener('keydown', (e) => {
         if (typeof verseBatches !== 'undefined' && verseBatches.general && verseBatches.general[currentVerseIndex.general]) {
             curVerse = verseBatches.general[currentVerseIndex.general];
         }
-        if (curVerse) {
+        if (curVerse && !curVerse.isAd) {
             const formatted = formatVerseForShare(curVerse);
             navigator.clipboard.writeText(formatted).then(() => {
                 showToast('Verse copied to clipboard!');
