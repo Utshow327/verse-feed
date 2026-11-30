@@ -83,6 +83,8 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean isAdLoading = false;
     private volatile boolean pendingPreloadRequest = false;
     private volatile boolean isPremiumNativeUser = false;
+    private volatile boolean umpInitStarted = false;
+    private volatile boolean umpCanRequestAds = false;
     private ConsentInformation consentInformation = null;
     private FirebaseAnalytics firebaseAnalytics;
 
@@ -101,8 +103,13 @@ public class MainActivity extends BridgeActivity {
             SystemBarStyle.dark(Color.TRANSPARENT)
         );
 
-        // Run Google UMP consent check (invisible outside EEA/UK) then initialize MobileAds safely
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::initUmpConsentAndAds, 900);
+        // Safety fallback: JS normally calls AppSigner.initAdsWithConsent(isPremium) right after RevenueCat resolves.
+        // Only run UMP automatically if JS hasn't called it within 4.5s and user is not Premium.
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (!umpInitStarted && !isPremiumNativeUser) {
+                initUmpConsentAndAds();
+            }
+        }, 4500);
 
         Window window = getWindow();
         window.getDecorView().setBackgroundColor(Color.parseColor("#1F1D1B"));
@@ -132,9 +139,47 @@ public class MainActivity extends BridgeActivity {
 
             webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
+                public void initAdsWithConsent(boolean isPremium) {
+                    isPremiumNativeUser = isPremium;
+                    if (isPremium) {
+                        setPremiumStatus(true);
+                        return;
+                    }
+                    MainActivity.this.runOnUiThread(MainActivity.this::initUmpConsentAndAds);
+                }
+
+                @JavascriptInterface
+                public boolean canRequestAds() {
+                    if (isPremiumNativeUser) return false;
+                    if (umpCanRequestAds || isMobileAdsInitialized) return true;
+                    try {
+                        if (consentInformation != null && consentInformation.canRequestAds()) {
+                            umpCanRequestAds = true;
+                            return true;
+                        }
+                    } catch (Exception ignored) {}
+                    return false;
+                }
+
+                @JavascriptInterface
+                public boolean hasStandbyNativeAd(String slotId) {
+                    if (isPremiumNativeUser) return false;
+                    synchronized (MainActivity.this) {
+                        if (slotId != null && !slotId.isEmpty() && slotId.equals(currentNativeAdSlotId) && currentNativeAd != null) {
+                            return true;
+                        }
+                        return standbyNativeAd != null;
+                    }
+                }
+
+                @JavascriptInterface
                 public void preloadNativeAd() {
+                    if (isPremiumNativeUser) return;
                     MainActivity.this.runOnUiThread(() -> {
-                        if (standbyNativeAd != null || isAdLoading) return;
+                        if (isPremiumNativeUser) return;
+                        synchronized (MainActivity.this) {
+                            if (standbyNativeAd != null || isAdLoading) return;
+                        }
                         if (!isMobileAdsInitialized) {
                             pendingPreloadRequest = true;
                             return;
@@ -145,10 +190,15 @@ public class MainActivity extends BridgeActivity {
 
                 @JavascriptInterface
                 public boolean activateNativeAdForSlot(String slotId) {
+                    if (isPremiumNativeUser) return false;
                     synchronized (MainActivity.this) {
                         if (slotId != null && !slotId.isEmpty() && slotId.equals(currentNativeAdSlotId) && currentNativeAd != null) {
                             final NativeAd sameSlotAd = currentNativeAd;
                             MainActivity.this.runOnUiThread(() -> {
+                                if (isPremiumNativeUser) {
+                                    hideNativeAdOverlayInternal();
+                                    return;
+                                }
                                 if (boundNativeAd != sameSlotAd) {
                                     bindNativeAdToVisibleOverlay(sameSlotAd);
                                 }
@@ -162,6 +212,10 @@ public class MainActivity extends BridgeActivity {
                             currentNativeAd = adToDisplay;
                             currentNativeAdSlotId = (slotId != null && !slotId.isEmpty()) ? slotId : ("slot_" + System.currentTimeMillis());
                             MainActivity.this.runOnUiThread(() -> {
+                                if (isPremiumNativeUser) {
+                                    hideNativeAdOverlayInternal();
+                                    return;
+                                }
                                 bindNativeAdToVisibleOverlay(adToDisplay);
                                 if (oldAd != null && oldAd != adToDisplay) {
                                     try { oldAd.destroy(); } catch (Exception ignored) {}
@@ -172,6 +226,7 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
                     MainActivity.this.runOnUiThread(() -> {
+                        if (isPremiumNativeUser) return;
                         if (isMobileAdsInitialized) preloadNextNativeAd();
                         else pendingPreloadRequest = true;
                     });
@@ -187,7 +242,14 @@ public class MainActivity extends BridgeActivity {
                 public void showNativeAdOverlay(float cssLeft, float cssTop, float cssWidth, float cssHeight, boolean isDarkTheme) {
                     MainActivity.this.runOnUiThread(() -> {
                         try {
-                            final NativeAd ad = currentNativeAd;
+                            if (isPremiumNativeUser) {
+                                hideNativeAdOverlayInternal();
+                                return;
+                            }
+                            final NativeAd ad;
+                            synchronized (MainActivity.this) {
+                                ad = currentNativeAd;
+                            }
                             if (ad == null || bridge == null || bridge.getWebView() == null) {
                                 hideNativeAdOverlayInternal();
                                 return;
@@ -254,14 +316,20 @@ public class MainActivity extends BridgeActivity {
                             pendingPreloadRequest = false;
                             hideNativeAdOverlayInternal();
                             boundNativeAd = null;
-                            currentNativeAdSlotId = null;
-                            if (currentNativeAd != null) {
-                                try { currentNativeAd.destroy(); } catch (Exception ignored) {}
+                            NativeAd curToDestroy;
+                            NativeAd standbyToDestroy;
+                            synchronized (MainActivity.this) {
+                                currentNativeAdSlotId = null;
+                                curToDestroy = currentNativeAd;
+                                standbyToDestroy = standbyNativeAd;
                                 currentNativeAd = null;
-                            }
-                            if (standbyNativeAd != null) {
-                                try { standbyNativeAd.destroy(); } catch (Exception ignored) {}
                                 standbyNativeAd = null;
+                            }
+                            if (curToDestroy != null) {
+                                try { curToDestroy.destroy(); } catch (Exception ignored) {}
+                            }
+                            if (standbyToDestroy != null) {
+                                try { standbyToDestroy.destroy(); } catch (Exception ignored) {}
                             }
                         });
                     }
@@ -303,7 +371,14 @@ public class MainActivity extends BridgeActivity {
                 public void showPrivacyOptionsForm() {
                     MainActivity.this.runOnUiThread(() -> {
                         try {
-                            UserMessagingPlatform.showPrivacyOptionsForm(MainActivity.this, formError -> notifyWebViewAdPrivacy());
+                            UserMessagingPlatform.showPrivacyOptionsForm(MainActivity.this, formError -> {
+                                notifyWebViewAdPrivacy();
+                                if (!isPremiumNativeUser && consentInformation != null && consentInformation.canRequestAds()) {
+                                    umpCanRequestAds = true;
+                                    ensureMobileAdsInitialized();
+                                    notifyWebViewAdConsentReady();
+                                }
+                            });
                         } catch (Exception e) {
                             e.printStackTrace();
                         }
@@ -770,11 +845,22 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void initUmpConsentAndAds() {
+        if (isPremiumNativeUser) return;
         try {
-            consentInformation = UserMessagingPlatform.getConsentInformation(this);
-            if (consentInformation.canRequestAds()) {
-                ensureMobileAdsInitialized();
+            if (consentInformation == null) {
+                consentInformation = UserMessagingPlatform.getConsentInformation(this);
             }
+            if (consentInformation.canRequestAds()) {
+                umpCanRequestAds = true;
+                ensureMobileAdsInitialized();
+                notifyWebViewAdConsentReady();
+            }
+            if (umpInitStarted) {
+                notifyWebViewAdPrivacy();
+                return;
+            }
+            umpInitStarted = true;
+
             ConsentRequestParameters params = new ConsentRequestParameters.Builder()
                 .setTagForUnderAgeOfConsent(false)
                 .build();
@@ -787,28 +873,38 @@ public class MainActivity extends BridgeActivity {
                     if (isPremiumNativeUser) return;
                     UserMessagingPlatform.loadAndShowConsentFormIfRequired(this, formError -> {
                         notifyWebViewAdPrivacy();
-                        if (consentInformation.canRequestAds()) {
+                        if (!isPremiumNativeUser && consentInformation.canRequestAds()) {
+                            umpCanRequestAds = true;
                             ensureMobileAdsInitialized();
+                            notifyWebViewAdConsentReady();
                         }
                     });
-                    if (consentInformation.canRequestAds()) {
+                    if (!isPremiumNativeUser && consentInformation.canRequestAds()) {
+                        umpCanRequestAds = true;
                         ensureMobileAdsInitialized();
+                        notifyWebViewAdConsentReady();
                     }
                 },
                 formError -> {
                     notifyWebViewAdPrivacy();
-                    if (consentInformation.getConsentStatus() != ConsentInformation.ConsentStatus.REQUIRED) {
+                    if (!isPremiumNativeUser && consentInformation.getConsentStatus() != ConsentInformation.ConsentStatus.REQUIRED) {
+                        umpCanRequestAds = true;
                         ensureMobileAdsInitialized();
+                        notifyWebViewAdConsentReady();
                     }
                 }
             );
         } catch (Exception e) {
-            ensureMobileAdsInitialized();
+            if (!isPremiumNativeUser) {
+                umpCanRequestAds = true;
+                ensureMobileAdsInitialized();
+                notifyWebViewAdConsentReady();
+            }
         }
     }
 
     private void ensureMobileAdsInitialized() {
-        if (isMobileAdsInitialized || isMobileAdsInitializing) return;
+        if (isPremiumNativeUser || isMobileAdsInitialized || isMobileAdsInitializing) return;
         isMobileAdsInitializing = true;
         try {
             MobileAds.initialize(this, initializationStatus -> {
@@ -824,6 +920,17 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void notifyWebViewAdConsentReady() {
+        try {
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().evaluateJavascript(
+                    "if(typeof window.onAdConsentReadyCallback==='function'){window.onAdConsentReadyCallback();}",
+                    null
+                );
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void notifyWebViewAdPrivacy() {
         try {
             if (bridge != null && bridge.getWebView() != null) {
@@ -836,8 +943,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void preloadNextNativeAd() {
-        if (isPremiumNativeUser || isAdLoading || standbyNativeAd != null || !isMobileAdsInitialized) return;
-        isAdLoading = true;
+        synchronized (MainActivity.this) {
+            if (isPremiumNativeUser || isAdLoading || standbyNativeAd != null || !isMobileAdsInitialized) return;
+            isAdLoading = true;
+        }
 
         AdLoader.Builder builder = new AdLoader.Builder(this, NATIVE_AD_LIVE_UNIT_ID);
         builder.forNativeAd(nativeAd -> {
@@ -862,11 +971,20 @@ public class MainActivity extends BridgeActivity {
                     firebaseAnalytics.logEvent("native_ad_paid", b);
                 } catch (Exception ignored) {}
             });
-            if (standbyNativeAd != null) {
-                standbyNativeAd.destroy();
+            NativeAd replacedStandby = null;
+            synchronized (MainActivity.this) {
+                if (isPremiumNativeUser) {
+                    replacedStandby = nativeAd;
+                } else {
+                    replacedStandby = standbyNativeAd;
+                    standbyNativeAd = nativeAd;
+                }
+                isAdLoading = false;
             }
-            standbyNativeAd = nativeAd;
-            isAdLoading = false;
+            if (replacedStandby != null) {
+                try { replacedStandby.destroy(); } catch (Exception ignored) {}
+            }
+            if (isPremiumNativeUser) return;
             try {
                 if (bridge != null && bridge.getWebView() != null) {
                     bridge.getWebView().evaluateJavascript(
@@ -909,14 +1027,20 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         hideNativeAdOverlayInternal();
         boundNativeAd = null;
-        currentNativeAdSlotId = null;
-        if (currentNativeAd != null) {
-            try { currentNativeAd.destroy(); } catch (Exception ignored) {}
+        NativeAd curToDestroy;
+        NativeAd standbyToDestroy;
+        synchronized (MainActivity.this) {
+            currentNativeAdSlotId = null;
+            curToDestroy = currentNativeAd;
+            standbyToDestroy = standbyNativeAd;
             currentNativeAd = null;
-        }
-        if (standbyNativeAd != null) {
-            try { standbyNativeAd.destroy(); } catch (Exception ignored) {}
             standbyNativeAd = null;
+        }
+        if (curToDestroy != null) {
+            try { curToDestroy.destroy(); } catch (Exception ignored) {}
+        }
+        if (standbyToDestroy != null) {
+            try { standbyToDestroy.destroy(); } catch (Exception ignored) {}
         }
         super.onDestroy();
     }

@@ -52,3 +52,4 @@
 -keep class com.facebook.** { *; }
 -keep class com.android.installreferrer.** { *; }
 -keep class com.google.firebase.analytics.** { *; }
+-keep class com.google.android.ump.** { *; }
