@@ -30431,6 +30431,7 @@ function switchProfile(targetProfileId) {
         targetProfileId = 'guest';
         _setVerifiedPremium(false);
         try { localStorage.removeItem('isPremiumUser'); } catch(e){}
+        setAnalyticsUserId('');
     }
     const isSameProfile = (currentActiveProfileId === targetProfileId);
     if (isSameProfile && verseBatches.general && verseBatches.general.length > 0) {
@@ -31302,8 +31303,12 @@ async function openVerseExplanation(verse, event, isAutoTransition = false) {
         return;
     }
 
+    let cached = findExplanationInCache(targetVerse);
+
     // Free vs Premium Information Check (Random 3-4 view range, then 5s skippable ad)
-    if (!isAutoTransition && !isPremiumUser) {
+    // Offline users without a cached explanation skip the counter entirely so their free cycle isn't wasted.
+    const _infoGateOffline = !cached && typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!isAutoTransition && !isPremiumUser && !_infoGateOffline) {
         let unlockedVerses = [];
         try {
             unlockedVerses = JSON.parse(localStorage.getItem('freeUnlockedInfoVerses') || '[]');
@@ -31409,7 +31414,7 @@ async function openVerseExplanation(verse, event, isAutoTransition = false) {
         applyRender(expResult.text);
     };
 
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const isOffline = !cached && typeof navigator !== 'undefined' && !navigator.onLine;
     if (isOffline) {
         const baseLang = getAppBaseLanguage(currentAppLanguage);
         const offlineDesc = (baseLang === 'bn') ? 'তথ্য দেখতে ইন্টারনেটে সংযোগ করুন।' : 'Connect to the internet to view information.';
@@ -31438,7 +31443,6 @@ async function openVerseExplanation(verse, event, isAutoTransition = false) {
         return;
     }
 
-    let cached = findExplanationInCache(targetVerse);
     const shimmerHtml = buildExplanationShimmerHtml(targetVerse);
 
     if (isFeedCard) {
@@ -31543,6 +31547,18 @@ let usedAdMobFallbackTest = false;
 let pendingRewardVerse = null;
 let _earnedInfoReward = false;
 let _rewardFallbackTimer = null;
+let _wasMusicPlayingBeforeAd = false;
+
+function _resumeMusicAfterAdIfNeeded() {
+    if (!_wasMusicPlayingBeforeAd) return;
+    _wasMusicPlayingBeforeAd = false;
+    try {
+        const mEnabled = localStorage.getItem('musicEnabled') !== 'false';
+        if (mEnabled && !document.hidden && typeof audio !== 'undefined' && audio && typeof safePlayAudio === 'function') {
+            safePlayAudio(audio).catch(() => {});
+        }
+    } catch (e) {}
+}
 
 function resetInfoWatchBtn() {
     const watchBtn = document.querySelector('.info-reward-watch-btn');
@@ -31579,10 +31595,23 @@ async function initAdMob() {
                 isRewardedInterstitialReady = false;
                 isRewardedInterstitialLoading = false;
             });
+            AdMob.addListener('onRewardedInterstitialAdShowed', () => {
+                // Pause app music & voice while full-screen video ad plays so audio never clashes
+                try {
+                    if (typeof isSpeaking !== 'undefined' && isSpeaking && !isPaused && typeof stopAudio === 'function') {
+                        stopAudio(true);
+                    }
+                    if (typeof audio !== 'undefined' && audio && !audio.paused) {
+                        _wasMusicPlayingBeforeAd = true;
+                        audio.pause();
+                    }
+                } catch (e) {}
+            });
             AdMob.addListener('onRewardedInterstitialAdFailedToShow', () => {
                 isRewardedInterstitialReady = false;
                 isRewardedInterstitialLoading = false;
                 if (_rewardFallbackTimer) { clearTimeout(_rewardFallbackTimer); _rewardFallbackTimer = null; }
+                _resumeMusicAfterAdIfNeeded();
                 resetInfoWatchBtn();
                 grantInfoReward(false);
             });
@@ -31592,6 +31621,7 @@ async function initAdMob() {
                 // Safety fallback in case Dismissed callback is delayed on custom Android ROMs
                 _rewardFallbackTimer = setTimeout(() => {
                     _rewardFallbackTimer = null;
+                    _resumeMusicAfterAdIfNeeded();
                     if (_earnedInfoReward) {
                         _earnedInfoReward = false;
                         resetInfoWatchBtn();
@@ -31602,6 +31632,7 @@ async function initAdMob() {
             AdMob.addListener('onRewardedInterstitialAdDismissed', () => {
                 isRewardedInterstitialReady = false;
                 if (_rewardFallbackTimer) { clearTimeout(_rewardFallbackTimer); _rewardFallbackTimer = null; }
+                _resumeMusicAfterAdIfNeeded();
                 resetInfoWatchBtn();
                 if (_earnedInfoReward) {
                     _earnedInfoReward = false;
@@ -31783,6 +31814,12 @@ function grantInfoReward(wasRealAd = true) {
 
 async function handleWatchAdForInfo() {
     if (!pendingRewardVerse) return;
+    // No internet = no ad can load. Don't hand out a free unlock; ask them to reconnect instead.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        resetInfoWatchBtn();
+        if (typeof showToast === 'function') showToast("Connect to internet to view information", 2600, true);
+        return;
+    }
     trackEvent('reward_ad_started', {});
     _earnedInfoReward = false;
     const watchBtn = document.querySelector('.info-reward-watch-btn');
@@ -32372,6 +32409,9 @@ async function initApp() {
                         wasMusicPlayingBeforeBackground = true;
                         audio.pause();
                     }
+                    if (typeof isSpeaking !== 'undefined' && isSpeaking && !isPaused) {
+                        stopAudio(true);
+                    }
                 } else {
                     const mEnabled = localStorage.getItem('musicEnabled') !== 'false';
                     if (wasMusicPlayingBeforeBackground && mEnabled) {
@@ -32439,7 +32479,13 @@ async function initApp() {
             // Load data and show loading overlay until verses and layout are fully ready and responsive
             loadSelectedData().then(async () => {
                 initializeVerseFeed();
-                goTo('verse-feed');
+                if (_pendingDailyNotificationExtra) {
+                    const pendingExtra = _pendingDailyNotificationExtra;
+                    _pendingDailyNotificationExtra = null;
+                    displayDailyNotificationVerse(pendingExtra);
+                } else {
+                    goTo('verse-feed');
+                }
                 // Ensure browser finishes layout and initial DOM painting
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 dismissLoadingAndShowApp();
@@ -32449,7 +32495,13 @@ async function initApp() {
             }).catch(async err => {
                 console.error("Data load error:", err);
                 initializeVerseFeed();
-                goTo('verse-feed');
+                if (_pendingDailyNotificationExtra) {
+                    const pendingExtra = _pendingDailyNotificationExtra;
+                    _pendingDailyNotificationExtra = null;
+                    displayDailyNotificationVerse(pendingExtra);
+                } else {
+                    goTo('verse-feed');
+                }
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 dismissLoadingAndShowApp();
                 if (typeof scheduleDailyVerseNotification === 'function') {
@@ -36027,7 +36079,8 @@ async function scheduleDailyVerseNotification(forceNow = false) {
                         religion: verse.religion,
                         book: verse.book,
                         chapter: verse.chapter,
-                        verse: verse.verse
+                        verse: verse.verse,
+                        text: verse.text
                     }
                 }
             ]
@@ -36046,10 +36099,13 @@ async function toggleDailyVerseNotification() {
     updateTogglesUI();
     if (newState) {
         const scheduled = await scheduleDailyVerseNotification(true);
-        if (scheduled) {
+        if (scheduled || !(window.Capacitor?.Plugins?.LocalNotifications)) {
             showToast(t('Notifications enabled'));
         } else {
-            showToast(t('Notifications enabled'));
+            // Phone permission was denied, so flip toggle back off honestly and tell the user
+            localStorage.setItem('dailyNotificationEnabled', 'false');
+            updateTogglesUI();
+            showToast("Allow notifications for VerseFeed in your phone Settings", 4000, true);
         }
     } else {
         const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
@@ -36062,13 +36118,31 @@ async function toggleDailyVerseNotification() {
     }
 }
 
+let _pendingDailyNotificationExtra = null;
+
 function displayDailyNotificationVerse(extra) {
+    if (!appLoaded) {
+        _pendingDailyNotificationExtra = extra || { isDailyNotification: true };
+        return;
+    }
     if (typeof goTo === 'function') {
         goTo('verse-feed');
     }
-    const verse = getDailyNotificationVerse(new Date());
+    let verse = null;
+    if (extra && extra.text && extra.book) {
+        verse = {
+            id: extra.verseId || `${extra.religion || ''}_${extra.book}_${extra.chapter || ''}_${extra.verse || ''}`,
+            religion: extra.religion || '',
+            book: extra.book,
+            chapter: extra.chapter || '',
+            verse: extra.verse || '',
+            text: extra.text
+        };
+    } else {
+        verse = getDailyNotificationVerse(new Date());
+    }
     if (verse) {
-        const existingIdx = verseBatches.general.findIndex(v => v && v.id && v.id === verse.id);
+        const existingIdx = verseBatches.general.findIndex(v => v && !v.isAd && ((v.id && verse.id && v.id === verse.id) || (v.book === verse.book && String(v.chapter) === String(verse.chapter) && String(v.verse) === String(verse.verse))));
         if (existingIdx > -1) {
             currentVerseIndex.general = existingIdx;
         } else {
@@ -37060,6 +37134,94 @@ function goBack() {
     }
     goTo('verse-feed');
 }
+
+// Android hardware Back button handler (called from MainActivity). Returns true if it handled the press.
+window.handleAndroidBack = function() {
+    try {
+        // 1. Long-press radial menu open -> close it
+        const radial = document.getElementById('radial-overlay');
+        if (radial && radial.children.length > 0) {
+            hideRadialMenu();
+            return true;
+        }
+
+        // 2. Any popup open -> close the top-most one using its own close function
+        const openModals = Array.from(document.querySelectorAll('.modal-overlay:not(.hidden)'));
+        if (openModals.length > 0) {
+            const top = openModals[openModals.length - 1];
+            const closers = {
+                'info-reward-modal': () => closeInfoRewardModal(),
+                'premium-modal': () => closePremiumModal(),
+                'email-auth-modal': () => closeEmailAuthModal(),
+                'email-verify-modal': () => closeEmailVerifyModal(),
+                'user-profile-modal': () => closeUserProfileModal(),
+                'delete-account-confirm-modal': () => closeDeleteAccountModal(),
+                'language-modal': () => closeLanguageModal(),
+                'credits-modal': () => closeCreditsModal(),
+                'album-modal': () => closeAlbumModal(),
+                'create-bookmark-modal': () => closeCreateBookmarkModal(),
+                'rename-modal': () => closeRenameModal(),
+                'verse-explanation-modal': () => closeVerseExplanationModal()
+            };
+            try {
+                if (closers[top.id]) closers[top.id]();
+                else closeModal(top);
+            } catch (e) {
+                closeModal(top);
+            }
+            if (top.id !== 'language-modal' && !top.classList.contains('hidden')) closeModal(top);
+            return true;
+        }
+
+        const current = document.querySelector('.app-section.active-section')?.id;
+
+        if (current === 'onboarding') {
+            return false; // Welcome screen -> minimize app cleanly without skipping onboarding
+        }
+
+        // 3. Feed card showing Information or selected verse -> step back cleanly
+        if (current === 'verse-feed') {
+            const centerCard = document.querySelector('#feed-stage .verse-card.card-center');
+            if (centerCard && (centerCard._isShowingExplanation || centerCard.classList.contains('card-explanation-active'))) {
+                resetActiveExplanation(true);
+                return true;
+            }
+            if (selectedVerse) {
+                deselectVerse();
+                return true;
+            }
+            return false; // Nothing to close on the home feed -> minimize app
+        }
+
+        // 4. Library: step back one level (chapter -> book list -> religions -> feed)
+        if (current === 'read-books') {
+            const bookContent = document.getElementById('book-content-view');
+            const bookList = document.getElementById('book-list-view');
+            const subBookList = document.getElementById('sub-book-list-view');
+            const isDeeper = (bookContent && !bookContent.classList.contains('hidden')) ||
+                (subBookList && !subBookList.classList.contains('hidden')) ||
+                (bookList && !bookList.classList.contains('hidden'));
+            if (isDeeper) {
+                goBack();
+                return true;
+            }
+        }
+
+        // 5. Saved: close an opened folder first
+        if (current === 'saved-verses' && selectedSavedAlbum) {
+            selectedSavedAlbum = null;
+            deselectVerse();
+            showSavedVerses(true);
+            return true;
+        }
+
+        // 6. Any other tab -> go home to the feed
+        goTo('verse-feed', true);
+        return true;
+    } catch (e) {
+        return false;
+    }
+};
 function isVerseSaved(v) {
     return savedVerses.some(s => s.book === v.book && String(s.chapter) === String(v.chapter) && String(s.verse) === String(v.verse));
 }
@@ -39623,6 +39785,7 @@ function selectAppLanguage(lang) {
 function openLanguageModal(isFirstLaunch = false) {
     const modal = document.getElementById('language-modal');
     if (!modal) return;
+    if (typeof hideNativeAdOverlay === 'function') hideNativeAdOverlay();
     const searchInput = document.getElementById('lang-search-input');
     if (searchInput) searchInput.value = '';
     renderLanguageList('');
@@ -39635,7 +39798,10 @@ function closeLanguageModal(e) {
     const modal = document.getElementById('language-modal');
     if (!modal) return;
     modal.classList.remove('show');
-    setTimeout(() => modal.classList.add('hidden'), 200);
+    setTimeout(() => {
+        modal.classList.add('hidden');
+        if (typeof syncNativeAdOverlay === 'function') syncNativeAdOverlay();
+    }, 200);
 }
 
 function initLanguageSettings() {
@@ -40584,7 +40750,7 @@ function handlePillShare(e) {
     if (e) e.stopPropagation();
     if (typeof playScrollSound === 'function') try { playScrollSound(); } catch(err){}
     const verseToShare = selectedVerse || getCurrentActiveVerse() || getVerseAtIndex(currentVerseIndex.general);
-    if (!verseToShare) return;
+    if (!verseToShare || verseToShare.isAd) return;
     
     if (verseToShare.type === 'folder') {
         const input = document.getElementById('rename-album-input');
@@ -40887,9 +41053,34 @@ function confirmRenameAlbum() { submitRenameAlbum(); }
 // FIREBASE AUTHENTICATION & FIRESTORE CLOUD SYNC
 // ==============================================
 
+let _pendingGuestMerge = null;
+
 function applyUserAuthSuccess(user) {
     if (!user) return;
     
+    // Capture any bookmarks, folders, or chosen religions saved during Guest mode before switching profile
+    let guestSaved = [];
+    let guestAlbums = [];
+    let guestRels = null;
+    try {
+        guestSaved = JSON.parse(originalGetItem.call(localStorage, 'pf_guest_savedVerses') || '[]');
+        if (!Array.isArray(guestSaved)) guestSaved = [];
+    } catch (e) { guestSaved = []; }
+    try {
+        guestAlbums = JSON.parse(originalGetItem.call(localStorage, 'pf_guest_createdAlbums') || '[]');
+        if (!Array.isArray(guestAlbums)) guestAlbums = [];
+    } catch (e) { guestAlbums = []; }
+    try {
+        const rawGuestRels = originalGetItem.call(localStorage, 'pf_guest_globalSelectedRels');
+        if (rawGuestRels) {
+            const parsed = JSON.parse(rawGuestRels);
+            if (Array.isArray(parsed) && parsed.length > 0) guestRels = parsed;
+        }
+    } catch (e) { guestRels = null; }
+
+    const accountProfileKey = 'pf_account_' + user.uid + '_';
+    const hadAccountRels = !!originalGetItem.call(localStorage, accountProfileKey + 'globalSelectedRels');
+
     const savedName = localStorage.getItem('nameForSignUp');
     if (savedName && user.updateProfile) {
         user.updateProfile({ displayName: savedName }).then(() => {
@@ -40908,7 +41099,48 @@ function applyUserAuthSuccess(user) {
     };
     try { originalSetItem.call(localStorage, 'googleUser', JSON.stringify(googleUser)); } catch(e){}
     
+    // Carry over Guest's chosen religions on first-time account sign-in
+    if (!hadAccountRels && guestRels && guestRels.length > 0) {
+        try { originalSetItem.call(localStorage, accountProfileKey + 'globalSelectedRels', JSON.stringify(guestRels)); } catch(e){}
+    }
+
     switchProfile('account_' + user.uid);
+
+    // Merge Guest bookmarks & folders into the signed-in account so nothing saved before sign-in is lost
+    if (guestSaved.length > 0 || guestAlbums.length > 0) {
+        let mergedAny = false;
+        guestAlbums.forEach(a => {
+            if (a && typeof a === 'string' && !createdAlbums.includes(a)) {
+                createdAlbums.push(a);
+                mergedAny = true;
+            }
+        });
+        guestSaved.forEach(gv => {
+            if (!gv || !gv.text) return;
+            const exists = savedVerses.some(s => s && s.book === gv.book && String(s.chapter) === String(gv.chapter) && String(s.verse) === String(gv.verse));
+            if (!exists) {
+                savedVerses.push(gv);
+                mergedAny = true;
+            }
+        });
+        // Clear transferred guest bookmarks/folders so signing into a second account later won't duplicate them
+        try {
+            originalRemoveItem.call(localStorage, 'pf_guest_savedVerses');
+            originalRemoveItem.call(localStorage, 'pf_guest_createdAlbums');
+        } catch (e) {}
+        if (mergedAny) {
+            _pendingGuestMerge = { uid: user.uid, saved: guestSaved.slice(), albums: guestAlbums.slice() };
+            isRestoringState = true;
+            try {
+                localStorage.setItem('createdAlbums', JSON.stringify(createdAlbums));
+                localStorage.setItem('savedVerses', JSON.stringify(savedVerses));
+            } finally {
+                isRestoringState = false;
+            }
+            if (typeof showSavedVerses === 'function') showSavedVerses(true);
+        }
+    }
+
     loadUserDataFromFirestore(user.uid);
     if (typeof syncRevenueCatUser === 'function') {
         syncRevenueCatUser(user.uid);
@@ -41736,7 +41968,38 @@ async function loadUserDataFromFirestore(uid) {
         if (doc.exists) {
             const remoteData = doc.data();
             applyRemoteFirestoreData(remoteData);
+            if (_pendingGuestMerge && _pendingGuestMerge.uid === uid) {
+                const mergeInfo = _pendingGuestMerge;
+                _pendingGuestMerge = null;
+                let addedToCloud = false;
+                (mergeInfo.albums || []).forEach(a => {
+                    if (a && typeof a === 'string' && !createdAlbums.includes(a)) {
+                        createdAlbums.push(a);
+                        addedToCloud = true;
+                    }
+                });
+                (mergeInfo.saved || []).forEach(gv => {
+                    if (!gv || !gv.text) return;
+                    const exists = savedVerses.some(s => s && s.book === gv.book && String(s.chapter) === String(gv.chapter) && String(s.verse) === String(gv.verse));
+                    if (!exists) {
+                        savedVerses.push(gv);
+                        addedToCloud = true;
+                    }
+                });
+                if (addedToCloud) {
+                    isRestoringState = true;
+                    try {
+                        localStorage.setItem('createdAlbums', JSON.stringify(createdAlbums));
+                        localStorage.setItem('savedVerses', JSON.stringify(savedVerses));
+                    } finally {
+                        isRestoringState = false;
+                    }
+                    if (typeof showSavedVerses === 'function') showSavedVerses(true);
+                    saveUserDataToFirestore(uid);
+                }
+            }
         } else {
+            _pendingGuestMerge = null;
             saveUserDataToFirestore(uid);
         }
         setupFirestoreRealtimeSync(uid);
@@ -41865,6 +42128,7 @@ function confirmSignOut() {
         googleAccessToken = null;
         _setVerifiedPremium(false);
         try { localStorage.removeItem('isPremiumUser'); } catch(e){}
+        setAnalyticsUserId('');
         try {
             const Purchases = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Purchases) || window.Purchases;
             if (Purchases && typeof Purchases.logOut === 'function') {

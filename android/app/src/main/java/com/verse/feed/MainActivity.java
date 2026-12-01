@@ -29,6 +29,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
 import androidx.core.view.WindowCompat;
@@ -414,6 +415,30 @@ public class MainActivity extends BridgeActivity {
             // Dedicated Firebase Analytics WebView bridge
             webView.addJavascriptInterface(new AnalyticsWebInterface(), "AnalyticsWebInterface");
         }
+
+        // Android Back button: let the web app close popups / go back a screen first.
+        // Only when there is nothing left to close, minimize the app (instead of killing it).
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                try {
+                    if (bridge == null || bridge.getWebView() == null) {
+                        moveTaskToBack(true);
+                        return;
+                    }
+                    bridge.getWebView().evaluateJavascript(
+                        "(function(){try{return (typeof window.handleAndroidBack==='function') ? !!window.handleAndroidBack() : false;}catch(e){return false;}})()",
+                        value -> {
+                            if (!"true".equals(value)) {
+                                moveTaskToBack(true);
+                            }
+                        }
+                    );
+                } catch (Exception e) {
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 
     private int dp(int value) {
