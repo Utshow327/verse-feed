@@ -31305,7 +31305,7 @@ async function openVerseExplanation(verse, event, isAutoTransition = false) {
 
     let cached = findExplanationInCache(targetVerse);
 
-    // Free vs Premium Information Check (Random 3-4 view range, then 5s skippable ad)
+    // Free vs Premium Information Check (2 free views daily, then watch 1 short ad for 2 more)
     // Offline users without a cached explanation skip the counter entirely so their free cycle isn't wasted.
     const _infoGateOffline = !cached && typeof navigator !== 'undefined' && navigator.onLine === false;
     if (!isAutoTransition && !isPremiumUser && !_infoGateOffline) {
@@ -31317,23 +31317,20 @@ async function openVerseExplanation(verse, event, isAutoTransition = false) {
 
         const verseSig = targetVerse.id || `${targetVerse.religion || ''}_${targetVerse.book || ''}_${targetVerse.chapter || ''}_${targetVerse.verse || ''}`;
         if (!unlockedVerses.includes(verseSig)) {
-            let viewsSinceAd = parseInt(localStorage.getItem('info_views_since_ad') || '0', 10);
-            if (isNaN(viewsSinceAd) || viewsSinceAd < 0) viewsSinceAd = 0;
-            const threshold = getInfoAdThreshold();
-
-            // Strictly guarantee: 1st view (viewsSinceAd === 0) is NEVER an ad
-            if (viewsSinceAd > 0 && viewsSinceAd + 1 >= threshold) {
+            let credits = getRemainingInfoCredits();
+            if (credits <= 0) {
                 openInfoRewardModal(targetVerse);
                 return;
             }
 
-            viewsSinceAd++;
-            localStorage.setItem('info_views_since_ad', String(viewsSinceAd));
+            credits--;
+            setRemainingInfoCredits(credits);
             unlockedVerses.push(verseSig);
+            if (unlockedVerses.length > 500) unlockedVerses = unlockedVerses.slice(-500);
             localStorage.setItem('freeUnlockedInfoVerses', JSON.stringify(unlockedVerses));
             localStorage.setItem('freeInfoCount', String(unlockedVerses.length));
             // Just-in-time preload right before the next Information tap triggers the Rewarded Interstitial
-            if (viewsSinceAd + 1 >= threshold && typeof preloadRewardedInterstitialAd === 'function') {
+            if (credits === 0 && typeof preloadRewardedInterstitialAd === 'function') {
                 preloadRewardedInterstitialAd(false);
             }
         }
@@ -31728,19 +31725,31 @@ async function showRewardedInterstitialAd() {
     }
 }
 
-function getInfoAdThreshold() {
-    let t = parseInt(localStorage.getItem('info_ad_threshold'), 10);
-    if (isNaN(t) || t < 3 || t > 5) {
-        t = Math.floor(Math.random() * 3) + 3; // Random 3rd to 5th range (3, 4, or 5)
-        localStorage.setItem('info_ad_threshold', String(t));
-    }
-    return t;
+function getLocalInfoDayKey() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
 }
 
-function resetInfoAdCycle() {
-    localStorage.setItem('info_views_since_ad', '0');
-    const nextT = Math.floor(Math.random() * 3) + 3; // Random 3rd to 5th range (3, 4, or 5)
-    localStorage.setItem('info_ad_threshold', String(nextT));
+function getRemainingInfoCredits() {
+    const today = getLocalInfoDayKey();
+    const storedDate = localStorage.getItem('info_credits_date');
+    if (storedDate !== today) {
+        localStorage.setItem('info_credits_date', today);
+        localStorage.setItem('info_credits_remaining', '2');
+        return 2;
+    }
+    const raw = parseInt(localStorage.getItem('info_credits_remaining') || '0', 10);
+    return isNaN(raw) ? 0 : Math.max(0, raw);
+}
+
+function setRemainingInfoCredits(count) {
+    const today = getLocalInfoDayKey();
+    const safeCount = Math.max(0, parseInt(count, 10) || 0);
+    localStorage.setItem('info_credits_date', today);
+    localStorage.setItem('info_credits_remaining', String(safeCount));
 }
 
 function openInfoRewardModal(targetVerse) {
@@ -31768,7 +31777,7 @@ function closeInfoRewardModal(event) {
         modal.classList.add('hidden');
     }
     pendingRewardVerse = null;
-    // Do NOT reset info_views_since_ad on Cancel — only reset in grantInfoReward after ad completes
+    // Do NOT reset info_credits_remaining on Cancel — only refill in grantInfoReward after ad completes
     if (typeof syncNativeAdOverlay === 'function') setTimeout(syncNativeAdOverlay, 60);
 }
 
@@ -31783,7 +31792,6 @@ function grantInfoReward(wasRealAd = true) {
     const targetVerse = pendingRewardVerse;
     if (!targetVerse) return;
     pendingRewardVerse = null;
-    resetInfoAdCycle();
     if (wasRealAd) {
         trackEvent('reward_ad_completed', { religion: targetVerse.religion || '' });
     } else {
@@ -31799,13 +31807,16 @@ function grantInfoReward(wasRealAd = true) {
     const verseSig = targetVerse.id || `${targetVerse.religion || ''}_${targetVerse.book || ''}_${targetVerse.chapter || ''}_${targetVerse.verse || ''}`;
     if (!unlockedVerses.includes(verseSig)) {
         unlockedVerses.push(verseSig);
+        if (unlockedVerses.length > 500) unlockedVerses = unlockedVerses.slice(-500);
         localStorage.setItem('freeUnlockedInfoVerses', JSON.stringify(unlockedVerses));
         localStorage.setItem('freeInfoCount', String(unlockedVerses.length));
     }
+    // 1st unlock opens targetVerse immediately; grant 1 more credit = 2 Information views total per video
+    setRemainingInfoCredits(1);
 
     closeInfoRewardModal();
     if (typeof showToast === 'function') {
-        showToast("Information unlocked");
+        showToast("2 Information views unlocked");
     }
     setTimeout(() => {
         openVerseExplanation(targetVerse);
@@ -32381,6 +32392,16 @@ async function initApp() {
 
         // Pause music when app is backgrounded / user switches apps, resume on return
         let wasMusicPlayingBeforeBackground = false;
+        let _lastResumeFirestoreSyncAt = 0;
+        function syncFirestoreOnResumeIfNeeded() {
+            if (googleUser && googleUser.sub && typeof loadUserDataFromFirestore === 'function') {
+                const now = Date.now();
+                if (!firestoreUnsubscribe || (now - _lastResumeFirestoreSyncAt > 30000)) {
+                    _lastResumeFirestoreSyncAt = now;
+                    loadUserDataFromFirestore(googleUser.sub);
+                }
+            }
+        }
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) {
                 if (audio && !audio.paused) {
@@ -32396,9 +32417,7 @@ async function initApp() {
                     wasMusicPlayingBeforeBackground = false;
                     if (audio) safePlayAudio(audio).catch(() => {});
                 }
-                if (googleUser && googleUser.sub && typeof loadUserDataFromFirestore === 'function') {
-                    loadUserDataFromFirestore(googleUser.sub);
-                }
+                syncFirestoreOnResumeIfNeeded();
             }
         });
 
@@ -32418,9 +32437,7 @@ async function initApp() {
                         wasMusicPlayingBeforeBackground = false;
                         if (audio) safePlayAudio(audio).catch(() => {});
                     }
-                    if (googleUser && googleUser.sub && typeof loadUserDataFromFirestore === 'function') {
-                        loadUserDataFromFirestore(googleUser.sub);
-                    }
+                    syncFirestoreOnResumeIfNeeded();
                 }
             });
         }
