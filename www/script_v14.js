@@ -31649,6 +31649,15 @@ window.onAdConsentReadyCallback = function() {
     }
 };
 
+function getActiveRewardedInterstitialId() {
+    try {
+        if (window.AppSigner && typeof window.AppSigner.isDebugBuild === 'function' && window.AppSigner.isDebugBuild()) {
+            return ADMOB_REWARDED_INTERSTITIAL_TEST_ID;
+        }
+    } catch (e) {}
+    return ADMOB_REWARDED_INTERSTITIAL_LIVE_ID;
+}
+
 async function preloadRewardedInterstitialAd(forceTest = false) {
     if (isPremiumUser) return false;
     const AdMob = window.Capacitor?.Plugins?.AdMob;
@@ -31668,7 +31677,7 @@ async function preloadRewardedInterstitialAd(forceTest = false) {
     _rewardedLoadPromise = (async () => {
         try {
             await AdMob.prepareRewardInterstitialAd({
-                adId: ADMOB_REWARDED_INTERSTITIAL_LIVE_ID,
+                adId: getActiveRewardedInterstitialId(),
                 isTesting: false
             });
             isRewardedInterstitialReady = true;
@@ -32572,14 +32581,35 @@ function hideNativeAdOverlay() {
     } catch (e) {}
 }
 
+function setNativeAdOverlayOffset(deltaCssX) {
+    try {
+        if (window.AppSigner && typeof window.AppSigner.setNativeAdOverlayOffset === 'function') {
+            window.AppSigner.setNativeAdOverlayOffset(Number(deltaCssX) || 0);
+        }
+    } catch (e) {}
+}
+
+function finishNativeAdOverlaySwipe(exitDirection) {
+    try {
+        if (window.AppSigner && typeof window.AppSigner.finishNativeAdOverlaySwipe === 'function') {
+            window.AppSigner.finishNativeAdOverlaySwipe(Number(exitDirection) || 0);
+        } else if (exitDirection !== 0) {
+            hideNativeAdOverlay();
+        }
+    } catch (e) {}
+}
+
 function syncNativeAdOverlay() {
     try {
         if (!window.AppSigner || typeof window.AppSigner.showNativeAdOverlay !== 'function') return;
         const feedSec = document.getElementById('verse-feed');
         const isFeedActive = !!(appLoaded && feedSec && feedSec.classList.contains('active-section'));
         const hasOpenModal = !!document.querySelector('.modal-overlay:not(.hidden)');
-        if (!isFeedActive || hasOpenModal || isDraggingFeed || isFeedAnimating) {
+        if (!isFeedActive || hasOpenModal) {
             hideNativeAdOverlay();
+            return;
+        }
+        if (isDraggingFeed || isFeedAnimating) {
             return;
         }
         const centerCard = document.querySelector('#feed-stage .verse-card.card-center');
@@ -32651,6 +32681,9 @@ function upgradeCenterAdCardIfReady(centerCard) {
         if (activated) {
             curVerse.nativeAdResolved = true;
             curVerse.nativeAdActive = true;
+            if (window.AppSigner && typeof window.AppSigner.preloadNativeAd === 'function') {
+                try { window.AppSigner.preloadNativeAd(); } catch (e) {}
+            }
         } else {
             // Keep nativeAdResolved = false so if AdMob finishes loading 300ms later on slow 4G
             // while the user is still viewing this card, onNativeAdLoadedCallback upgrades it live!
@@ -32750,6 +32783,7 @@ function settleFeedAnimation() {
         clearTimeout(feedAnimTimeout);
         feedAnimTimeout = null;
     }
+    hideNativeAdOverlay();
     if (typeof pendingAnimResolve === 'function') {
         const fn = pendingAnimResolve;
         pendingAnimResolve = null;
@@ -32782,15 +32816,24 @@ function setupGestures() {
         const activeModal = document.querySelector('.modal-overlay:not(.hidden)');
         if (activeModal) return false;
         if (target && target.closest && (target.closest('.bookmark-btn') || target.closest('.speak-btn') || target.closest('.modal-overlay') || target.closest('button') || target.closest('a'))) return false;
-        hideNativeAdOverlay();
 
+        isDraggingFeed = true;
         ensureFeedHasCard();
 
         let currentCard = feedStage.querySelector('.verse-card.card-center') || feedStage.querySelector('.verse-card');
         if (!currentCard) {
             renderFeedCard(currentVerseIndex.general || 0, 'none');
             currentCard = feedStage.querySelector('.verse-card.card-center') || feedStage.querySelector('.verse-card');
-            if (!currentCard) return false;
+            if (!currentCard) {
+                isDraggingFeed = false;
+                hideNativeAdOverlay();
+                return false;
+            }
+        }
+        if (currentCard.dataset.hasNativeAd !== '1') {
+            hideNativeAdOverlay();
+        } else {
+            setNativeAdOverlayOffset(0);
         }
 
         const cards = feedStage.querySelectorAll('.verse-card');
@@ -32832,6 +32875,9 @@ function setupGestures() {
                 if (feedActiveCard) {
                     feedActiveCard.style.transition = 'transform 0.15s ease';
                     feedActiveCard.style.transform = '';
+                    if (feedActiveCard.dataset.hasNativeAd === '1') {
+                        finishNativeAdOverlaySwipe(0);
+                    }
                 }
                 if (feedNeighborCard) {
                     try { feedNeighborCard.remove(); } catch(e){}
@@ -32851,6 +32897,9 @@ function setupGestures() {
                 actualDiffX = diffX * 0.35;
                 feedActiveCard.style.transition = 'none';
                 feedActiveCard.style.transform = `translateX(${actualDiffX}px) translateZ(0)`;
+                if (feedActiveCard.dataset.hasNativeAd === '1') {
+                    setNativeAdOverlayOffset(actualDiffX);
+                }
                 if (feedNeighborCard) {
                     try { feedNeighborCard.remove(); } catch(e){}
                     feedNeighborCard = null;
@@ -32882,6 +32931,9 @@ function setupGestures() {
 
                 feedActiveCard.style.transition = 'none';
                 feedActiveCard.style.transform = `translateX(${diffX}px) translateZ(0)`;
+                if (feedActiveCard.dataset.hasNativeAd === '1') {
+                    setNativeAdOverlayOffset(diffX);
+                }
 
                 if (feedNeighborCard) {
                     feedNeighborCard.style.transition = 'none';
@@ -32910,6 +32962,9 @@ function setupGestures() {
 
                 feedActiveCard.style.transition = 'none';
                 feedActiveCard.style.transform = `translateX(${diffX}px) translateZ(0)`;
+                if (feedActiveCard.dataset.hasNativeAd === '1') {
+                    setNativeAdOverlayOffset(diffX);
+                }
 
                 if (feedNeighborCard) {
                     feedNeighborCard.style.transition = 'none';
@@ -32929,6 +32984,9 @@ function setupGestures() {
         if (activeCard && !feedIsHorizontalGesture) {
             activeCard.style.transition = 'transform 0.2s cubic-bezier(0.25, 1, 0.5, 1)';
             activeCard.style.transform = '';
+            if (activeCard.dataset.hasNativeAd === '1') {
+                finishNativeAdOverlaySwipe(0);
+            }
             if (feedNeighborCard) {
                 try { feedNeighborCard.remove(); } catch(e){}
                 feedNeighborCard = null;
@@ -32939,6 +32997,7 @@ function setupGestures() {
         }
 
         if (!activeCard) {
+            hideNativeAdOverlay();
             ensureFeedHasCard();
             return;
         }
@@ -32990,6 +33049,12 @@ function setupGestures() {
                 const wasPlaying = (isSpeaking && !isPaused) || isGenerating;
                 if (wasPlaying) {
                     stopAudio(true, true, true);
+                }
+
+                if (activeCard.dataset.hasNativeAd === '1') {
+                    finishNativeAdOverlaySwipe(-1);
+                } else {
+                    hideNativeAdOverlay();
                 }
 
                 const animEase = 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)';
@@ -33055,6 +33120,12 @@ function setupGestures() {
                     stopAudio(true, true, true);
                 }
 
+                if (activeCard.dataset.hasNativeAd === '1') {
+                    finishNativeAdOverlaySwipe(1);
+                } else {
+                    hideNativeAdOverlay();
+                }
+
                 const animEase = 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)';
                 activeCard.style.transition = animEase;
                 activeCard.style.transform = `translateX(${width}px) translateZ(0)`;
@@ -33117,6 +33188,9 @@ function setupGestures() {
 
                 activeCard.style.transition = snapEase;
                 activeCard.style.transform = 'translateX(0px) translateZ(0)';
+                if (activeCard.dataset.hasNativeAd === '1') {
+                    finishNativeAdOverlaySwipe(0);
+                }
 
                 if (neighborCard) {
                     neighborCard.style.transition = snapEase;
@@ -33157,6 +33231,37 @@ function setupGestures() {
         feedIsHorizontalGesture = false;
         feedCurrentDeltaX = 0;
     }
+
+    window.onNativeOverlayDragStart = function() {
+        const centerCard = feedStage.querySelector('.verse-card.card-center');
+        if (handleStart(0, 0, centerCard)) {
+            feedIsHorizontalGesture = true;
+        }
+    };
+
+    window.onNativeOverlayDragMove = function(deltaCss) {
+        const dx = Number(deltaCss) || 0;
+        if (!isDraggingFeed || !feedActiveCard) {
+            window.onNativeOverlayDragStart();
+        }
+        if (isDraggingFeed && feedActiveCard) {
+            feedIsHorizontalGesture = true;
+            handleMove(dx, 0);
+        }
+    };
+
+    window.onNativeOverlayDragEnd = function(deltaCss, elapsedMs) {
+        const dx = Number(deltaCss) || 0;
+        const elapsed = Math.max(1, Number(elapsedMs) || 1);
+        if (!isDraggingFeed) {
+            finishNativeAdOverlaySwipe(0);
+            return;
+        }
+        feedIsHorizontalGesture = true;
+        feedCurrentDeltaX = dx;
+        feedTouchStartTime = Date.now() - elapsed;
+        handleEnd();
+    };
 
         feedStage.addEventListener('touchstart', e => {
         if (e.touches && e.touches[0]) {
@@ -35921,7 +36026,7 @@ function preloadUpcomingVerses(currentIndex = currentVerseIndex.general || 0) {
 
     // Just-in-time Native Ad preload ONLY after 1st swipe (currentIndex >= 1) when approaching an ad card (zero waste on 0-swipe bouncers!)
     if (!isPremiumUser && currentIndex >= 1 && window.AppSigner && typeof window.AppSigner.preloadNativeAd === 'function') {
-        for (let k = currentIndex + 1; k <= currentIndex + 3 && k < verseBatches.general.length; k++) {
+        for (let k = currentIndex + 1; k <= currentIndex + 6 && k < verseBatches.general.length; k++) {
             if (verseBatches.general[k] && verseBatches.general[k].isAd) {
                 try { window.AppSigner.preloadNativeAd(); } catch (e) {}
                 break;
@@ -36584,27 +36689,31 @@ const premiumFunnyLinesBn = [
 
 let funnyLinesBag = [];
 let funnyLinesBagBn = [];
+const _offlineJokeRegex = /wi-?fi|offline|airplane mode|ওয়াই-ফাই|অফলাইনে/i;
+function _pickFromFunnyBag(bag, sourceList, isOnline) {
+    const refill = () => {
+        const base = isOnline ? sourceList.filter(line => !_offlineJokeRegex.test(line)) : [...sourceList];
+        bag.length = 0;
+        bag.push(...(base.length > 0 ? base : sourceList));
+        for (let i = bag.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [bag[i], bag[j]] = [bag[j], bag[i]];
+        }
+    };
+    if (bag.length === 0) refill();
+    if (isOnline) {
+        const idx = bag.findIndex(line => !_offlineJokeRegex.test(line));
+        if (idx !== -1) return bag.splice(idx, 1)[0];
+        refill();
+    }
+    return bag.pop();
+}
 function getNextFunnyLine() {
     const isBn = (getAppBaseLanguage(currentAppLanguage) === 'bn');
-    if (isBn) {
-        if (funnyLinesBagBn.length === 0) {
-            funnyLinesBagBn = [...premiumFunnyLinesBn];
-            for (let i = funnyLinesBagBn.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [funnyLinesBagBn[i], funnyLinesBagBn[j]] = [funnyLinesBagBn[j], funnyLinesBagBn[i]];
-            }
-        }
-        return funnyLinesBagBn.pop();
-    }
-    if (funnyLinesBag.length === 0) {
-        funnyLinesBag = [...premiumFunnyLines];
-        // Shuffle bag
-        for (let i = funnyLinesBag.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [funnyLinesBag[i], funnyLinesBag[j]] = [funnyLinesBag[j], funnyLinesBag[i]];
-        }
-    }
-    return funnyLinesBag.pop();
+    const isOnline = (typeof navigator === 'undefined' || navigator.onLine !== false);
+    return isBn
+        ? _pickFromFunnyBag(funnyLinesBagBn, premiumFunnyLinesBn, isOnline)
+        : _pickFromFunnyBag(funnyLinesBag, premiumFunnyLines, isOnline);
 }
 
 function preloadFunnyLines(lang = currentAppLanguage) {
@@ -36722,6 +36831,9 @@ function createFeedCardDOM(verse, initialPositionClass = 'card-center') {
                 if (activated) {
                     verse.nativeAdResolved = true;
                     verse.nativeAdActive = true;
+                    if (window.AppSigner && typeof window.AppSigner.preloadNativeAd === 'function') {
+                        try { window.AppSigner.preloadNativeAd(); } catch (e) {}
+                    }
                 } else {
                     verse.nativeAdActive = false;
                     if (!verse.funnyLine) {
@@ -36867,6 +36979,17 @@ function renderFeedCard(index, direction = 'none') {
     trackVerseDwellTime(verse);
 
     const oldCards = Array.from(stage.querySelectorAll('.verse-card'));
+    const oldCenterCard = stage.querySelector('.verse-card.card-center');
+    const oldCenterHadNativeAd = !!(oldCenterCard && oldCenterCard.dataset.hasNativeAd === '1');
+    if (direction !== 'none' && oldCards.length > 0) {
+        if (oldCenterHadNativeAd) {
+            finishNativeAdOverlaySwipe(direction === 'next' ? -1 : 1);
+        } else {
+            hideNativeAdOverlay();
+        }
+    } else {
+        hideNativeAdOverlay();
+    }
 
     let card = null;
     if (direction === 'next') card = createFeedCardDOM(verse, 'card-right');

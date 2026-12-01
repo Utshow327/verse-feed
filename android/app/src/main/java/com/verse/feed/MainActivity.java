@@ -12,6 +12,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -20,6 +23,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -51,12 +55,27 @@ import com.google.android.ump.UserMessagingPlatform;
 import com.google.firebase.analytics.FirebaseAnalytics;
 import org.json.JSONObject;
 import java.security.MessageDigest;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 
 public class MainActivity extends BridgeActivity {
+    private static class StandbyAdEntry {
+        final NativeAd ad;
+        final long loadedAtMs;
+        StandbyAdEntry(NativeAd ad, long loadedAtMs) {
+            this.ad = ad;
+            this.loadedAtMs = loadedAtMs;
+        }
+    }
+
+    private static final int MAX_STANDBY_ADS = 2;
+    private static final long AD_EXPIRY_MS = 50L * 60L * 1000L;
+
     private Boolean currentAppearanceLight = null;
     private volatile NativeAd currentNativeAd = null;
-    private volatile NativeAd standbyNativeAd = null;
+    private final ArrayDeque<StandbyAdEntry> standbyAdQueue = new ArrayDeque<>();
     private volatile String currentNativeAdSlotId = null;
     private NativeAd boundNativeAd = null;
     private Boolean boundOverlayDarkTheme = null;
@@ -64,6 +83,7 @@ public class MainActivity extends BridgeActivity {
     private int lastOverlayTopPx = -1;
     private int lastOverlayWidthPx = -1;
     private int lastOverlayHeightPx = -1;
+    private volatile boolean isOverlayAnimatingOut = false;
 
     private SwipeableNativeAdFrame nativeAdOverlayWrapper = null;
     private NativeAdView nativeAdView = null;
@@ -79,10 +99,20 @@ public class MainActivity extends BridgeActivity {
     private Button nativeAdCtaView = null;
 
     private static final String NATIVE_AD_LIVE_UNIT_ID = "ca-app-pub-5829734517659644/6990835162";
+    private static final String NATIVE_AD_TEST_UNIT_ID = "ca-app-pub-3940256099942544/2247696110";
+    private static String getActiveNativeAdUnitId() {
+        return BuildConfig.DEBUG ? NATIVE_AD_TEST_UNIT_ID : NATIVE_AD_LIVE_UNIT_ID;
+    }
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable adRetryRunnable = this::preloadNextNativeAd;
     private volatile boolean isMobileAdsInitialized = false;
     private volatile boolean isMobileAdsInitializing = false;
     private volatile boolean isAdLoading = false;
     private volatile boolean pendingPreloadRequest = false;
+    private volatile boolean userHasScrolledFeed = false;
+    private volatile boolean isActivityResumed = true;
+    private volatile int consecutiveAdLoadFailures = 0;
+    private volatile long nextAllowedAdLoadElapsedMs = 0L;
     private volatile boolean isPremiumNativeUser = false;
     private volatile boolean umpInitStarted = false;
     private volatile boolean umpCanRequestAds = false;
@@ -165,22 +195,26 @@ public class MainActivity extends BridgeActivity {
                 @JavascriptInterface
                 public boolean hasStandbyNativeAd(String slotId) {
                     if (isPremiumNativeUser) return false;
+                    List<NativeAd> expiredToDestroy = new ArrayList<>();
+                    boolean hasAd;
                     synchronized (MainActivity.this) {
+                        pruneExpiredStandbyAdsLocked(expiredToDestroy);
                         if (slotId != null && !slotId.isEmpty() && slotId.equals(currentNativeAdSlotId) && currentNativeAd != null) {
-                            return true;
+                            hasAd = true;
+                        } else {
+                            hasAd = !standbyAdQueue.isEmpty();
                         }
-                        return standbyNativeAd != null;
                     }
+                    destroyNativeAdsSafely(expiredToDestroy);
+                    return hasAd;
                 }
 
                 @JavascriptInterface
                 public void preloadNativeAd() {
                     if (isPremiumNativeUser) return;
+                    userHasScrolledFeed = true;
                     MainActivity.this.runOnUiThread(() -> {
                         if (isPremiumNativeUser) return;
-                        synchronized (MainActivity.this) {
-                            if (standbyNativeAd != null || isAdLoading) return;
-                        }
                         if (!isMobileAdsInitialized) {
                             pendingPreloadRequest = true;
                             return;
@@ -190,42 +224,69 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @JavascriptInterface
+                public boolean isDebugBuild() {
+                    return BuildConfig.DEBUG;
+                }
+
+                @JavascriptInterface
                 public boolean activateNativeAdForSlot(String slotId) {
                     if (isPremiumNativeUser) return false;
+                    userHasScrolledFeed = true;
+                    List<NativeAd> expiredToDestroy = new ArrayList<>();
                     synchronized (MainActivity.this) {
+                        pruneExpiredStandbyAdsLocked(expiredToDestroy);
                         if (slotId != null && !slotId.isEmpty() && slotId.equals(currentNativeAdSlotId) && currentNativeAd != null) {
-                            final NativeAd sameSlotAd = currentNativeAd;
+                            destroyNativeAdsSafely(expiredToDestroy);
                             MainActivity.this.runOnUiThread(() -> {
                                 if (isPremiumNativeUser) {
                                     hideNativeAdOverlayInternal();
                                     return;
                                 }
-                                if (boundNativeAd != sameSlotAd) {
-                                    bindNativeAdToVisibleOverlay(sameSlotAd);
+                                if (isMobileAdsInitialized) {
+                                    preloadNextNativeAd();
+                                } else {
+                                    pendingPreloadRequest = true;
                                 }
                             });
                             return true;
                         }
-                        if (standbyNativeAd != null) {
-                            final NativeAd adToDisplay = standbyNativeAd;
+                        if (!standbyAdQueue.isEmpty()) {
+                            StandbyAdEntry entry = standbyAdQueue.pollFirst();
+                            final NativeAd adToDisplay = entry.ad;
                             final NativeAd oldAd = currentNativeAd;
-                            standbyNativeAd = null;
                             currentNativeAd = adToDisplay;
                             currentNativeAdSlotId = (slotId != null && !slotId.isEmpty()) ? slotId : ("slot_" + System.currentTimeMillis());
+                            destroyNativeAdsSafely(expiredToDestroy);
                             MainActivity.this.runOnUiThread(() -> {
                                 if (isPremiumNativeUser) {
                                     hideNativeAdOverlayInternal();
+                                    try { adToDisplay.destroy(); } catch (Exception ignored) {}
+                                    if (oldAd != null && oldAd != adToDisplay) {
+                                        try { oldAd.destroy(); } catch (Exception ignored) {}
+                                    }
                                     return;
                                 }
-                                bindNativeAdToVisibleOverlay(adToDisplay);
                                 if (oldAd != null && oldAd != adToDisplay) {
+                                    if (boundNativeAd == oldAd) {
+                                        if (nativeAdOverlayWrapper != null) {
+                                            nativeAdOverlayWrapper.removeAllViews();
+                                        }
+                                        nativeAdView = null;
+                                        boundNativeAd = null;
+                                    }
                                     try { oldAd.destroy(); } catch (Exception ignored) {}
                                 }
                                 logSimpleEvent("native_ad_shown", "native");
+                                if (isMobileAdsInitialized) {
+                                    preloadNextNativeAd();
+                                } else {
+                                    pendingPreloadRequest = true;
+                                }
                             });
                             return true;
                         }
                     }
+                    destroyNativeAdsSafely(expiredToDestroy);
                     MainActivity.this.runOnUiThread(() -> {
                         if (isPremiumNativeUser) return;
                         if (isMobileAdsInitialized) preloadNextNativeAd();
@@ -247,6 +308,9 @@ public class MainActivity extends BridgeActivity {
                                 hideNativeAdOverlayInternal();
                                 return;
                             }
+                            if (isOverlayAnimatingOut) {
+                                return;
+                            }
                             final NativeAd ad;
                             synchronized (MainActivity.this) {
                                 ad = currentNativeAd;
@@ -256,12 +320,6 @@ public class MainActivity extends BridgeActivity {
                                 return;
                             }
                             ensureNativeAdOverlayCreated();
-                            if (boundOverlayDarkTheme == null || boundOverlayDarkTheme.booleanValue() != isDarkTheme) {
-                                applyNativeAdOverlayTheme(isDarkTheme);
-                            }
-                            if (boundNativeAd != ad) {
-                                bindNativeAdToVisibleOverlay(ad);
-                            }
 
                             WebView wv = bridge.getWebView();
                             float density = getResources().getDisplayMetrics().density;
@@ -277,7 +335,10 @@ public class MainActivity extends BridgeActivity {
                             int widthPx = Math.max(dp(200), Math.round(cssWidth * density));
                             int heightPx = Math.max(dp(180), Math.round(cssHeight * density));
 
-                            boolean geomChanged = Math.abs(leftPx - lastOverlayLeftPx) > 1
+                            boolean needsNewBind = (boundNativeAd != ad || nativeAdView == null);
+                            boolean wasHidden = (nativeAdOverlayWrapper.getVisibility() != View.VISIBLE);
+                            boolean geomChanged = needsNewBind || wasHidden
+                                || Math.abs(leftPx - lastOverlayLeftPx) > 1
                                 || Math.abs(topPx - lastOverlayTopPx) > 1
                                 || Math.abs(widthPx - lastOverlayWidthPx) > 1
                                 || Math.abs(heightPx - lastOverlayHeightPx) > 1;
@@ -293,13 +354,65 @@ public class MainActivity extends BridgeActivity {
                                 nativeAdOverlayWrapper.setLayoutParams(lp);
                             }
 
-                            if (nativeAdOverlayWrapper.getVisibility() != View.VISIBLE) {
+                            if (wasHidden) {
+                                nativeAdOverlayWrapper.animate().cancel();
+                                nativeAdOverlayWrapper.setTranslationX(0f);
                                 nativeAdOverlayWrapper.setAlpha(1.0f);
                                 nativeAdOverlayWrapper.setVisibility(View.VISIBLE);
                                 nativeAdOverlayWrapper.bringToFront();
                             }
+
+                            if (needsNewBind) {
+                                bindNativeAdToVisibleOverlay(ad, isDarkTheme);
+                                forceMeasureAndLayoutOverlay(leftPx, topPx, widthPx, heightPx);
+                            } else if (boundOverlayDarkTheme == null || boundOverlayDarkTheme.booleanValue() != isDarkTheme) {
+                                applyNativeAdOverlayTheme(isDarkTheme);
+                                forceMeasureAndLayoutOverlay(leftPx, topPx, widthPx, heightPx);
+                            } else if (geomChanged) {
+                                forceMeasureAndLayoutOverlay(leftPx, topPx, widthPx, heightPx);
+                            }
                         } catch (Exception e) {
                             e.printStackTrace();
+                        }
+                    });
+                }
+
+                @JavascriptInterface
+                public void setNativeAdOverlayOffset(float cssDeltaX) {
+                    MainActivity.this.runOnUiThread(() -> {
+                        if (nativeAdOverlayWrapper != null && nativeAdOverlayWrapper.getVisibility() == View.VISIBLE && !isOverlayAnimatingOut) {
+                            nativeAdOverlayWrapper.animate().cancel();
+                            float density = getResources().getDisplayMetrics().density;
+                            nativeAdOverlayWrapper.setTranslationX(cssDeltaX * density);
+                        }
+                    });
+                }
+
+                @JavascriptInterface
+                public void finishNativeAdOverlaySwipe(int exitDirection) {
+                    MainActivity.this.runOnUiThread(() -> {
+                        if (nativeAdOverlayWrapper == null || nativeAdOverlayWrapper.getVisibility() != View.VISIBLE) {
+                            isOverlayAnimatingOut = false;
+                            return;
+                        }
+                        nativeAdOverlayWrapper.animate().cancel();
+                        if (exitDirection == 0) {
+                            isOverlayAnimatingOut = false;
+                            nativeAdOverlayWrapper.animate()
+                                .translationX(0f)
+                                .setDuration(200)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .start();
+                        } else {
+                            isOverlayAnimatingOut = true;
+                            int screenWidthPx = getResources().getDisplayMetrics().widthPixels;
+                            float targetX = exitDirection < 0 ? -screenWidthPx : screenWidthPx;
+                            nativeAdOverlayWrapper.animate()
+                                .translationX(targetX)
+                                .setDuration(240)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .withEndAction(MainActivity.this::hideNativeAdOverlayInternal)
+                                .start();
                         }
                     });
                 }
@@ -315,23 +428,28 @@ public class MainActivity extends BridgeActivity {
                     if (isPremium) {
                         MainActivity.this.runOnUiThread(() -> {
                             pendingPreloadRequest = false;
+                            mainHandler.removeCallbacks(adRetryRunnable);
                             hideNativeAdOverlayInternal();
+                            if (nativeAdOverlayWrapper != null) {
+                                nativeAdOverlayWrapper.removeAllViews();
+                            }
+                            nativeAdView = null;
                             boundNativeAd = null;
-                            NativeAd curToDestroy;
-                            NativeAd standbyToDestroy;
+                            List<NativeAd> adsToDestroy = new ArrayList<>();
                             synchronized (MainActivity.this) {
                                 currentNativeAdSlotId = null;
-                                curToDestroy = currentNativeAd;
-                                standbyToDestroy = standbyNativeAd;
-                                currentNativeAd = null;
-                                standbyNativeAd = null;
+                                if (currentNativeAd != null) {
+                                    adsToDestroy.add(currentNativeAd);
+                                    currentNativeAd = null;
+                                }
+                                while (!standbyAdQueue.isEmpty()) {
+                                    StandbyAdEntry entry = standbyAdQueue.pollFirst();
+                                    if (entry != null && entry.ad != null) {
+                                        adsToDestroy.add(entry.ad);
+                                    }
+                                }
                             }
-                            if (curToDestroy != null) {
-                                try { curToDestroy.destroy(); } catch (Exception ignored) {}
-                            }
-                            if (standbyToDestroy != null) {
-                                try { standbyToDestroy.destroy(); } catch (Exception ignored) {}
-                            }
+                            destroyNativeAdsSafely(adsToDestroy);
                         });
                     }
                 }
@@ -447,18 +565,47 @@ public class MainActivity extends BridgeActivity {
 
     /**
      * Policy-compliant touch container: passes ALL normal taps directly through to AdMob's NativeAdView
-     * (zero synthetic clicks), and only intercepts clear horizontal drags so the user can swipe to the next verse card.
+     * (zero synthetic clicks), and only intercepts clear horizontal drags so the user can swipe 1:1 to the next verse card.
      */
     private class SwipeableNativeAdFrame extends FrameLayout {
         private final float swipeSlopPx;
         private float downX = 0f;
         private float downY = 0f;
+        private long downTimeMs = 0L;
+        private long lastMoveEvalMs = 0L;
         private boolean isHorizontalSwipe = false;
 
         SwipeableNativeAdFrame(Context ctx) {
             super(ctx);
             int slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
-            swipeSlopPx = Math.max(dp(22), slop * 1.5f);
+            swipeSlopPx = Math.max(dp(10), slop * 1.15f);
+        }
+
+        private void notifyOverlayDragStart() {
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().evaluateJavascript(
+                    "if(typeof window.onNativeOverlayDragStart==='function'){window.onNativeOverlayDragStart();}",
+                    null
+                );
+            }
+        }
+
+        private void notifyOverlayDragMove(float deltaCss) {
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().evaluateJavascript(
+                    "if(typeof window.onNativeOverlayDragMove==='function'){window.onNativeOverlayDragMove(" + deltaCss + ");}",
+                    null
+                );
+            }
+        }
+
+        private void notifyOverlayDragEnd(float deltaCss, long elapsedMs) {
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().evaluateJavascript(
+                    "if(typeof window.onNativeOverlayDragEnd==='function'){window.onNativeOverlayDragEnd(" + deltaCss + "," + elapsedMs + ");}",
+                    null
+                );
+            }
         }
 
         @Override
@@ -467,13 +614,16 @@ public class MainActivity extends BridgeActivity {
                 case MotionEvent.ACTION_DOWN:
                     downX = ev.getRawX();
                     downY = ev.getRawY();
+                    downTimeMs = SystemClock.uptimeMillis();
+                    lastMoveEvalMs = 0L;
                     isHorizontalSwipe = false;
                     return false;
                 case MotionEvent.ACTION_MOVE:
                     float dx = Math.abs(ev.getRawX() - downX);
                     float dy = Math.abs(ev.getRawY() - downY);
-                    if (dx > swipeSlopPx && dx > dy * 1.35f) {
+                    if (dx > swipeSlopPx && dx > dy * 1.2f) {
                         isHorizontalSwipe = true;
+                        notifyOverlayDragStart();
                         return true;
                     }
                     return false;
@@ -488,41 +638,50 @@ public class MainActivity extends BridgeActivity {
 
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
+            float density = getResources().getDisplayMetrics().density;
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = ev.getRawX();
                     downY = ev.getRawY();
+                    downTimeMs = SystemClock.uptimeMillis();
+                    lastMoveEvalMs = 0L;
                     isHorizontalSwipe = false;
                     // Consume touch on empty non-clickable card padding without triggering accidental ad clicks,
                     // while keeping SwipeableNativeAdFrame in the gesture stream so horizontal swipes work anywhere.
                     return true;
-                case MotionEvent.ACTION_MOVE:
-                    if (!isHorizontalSwipe) {
-                        float dx = Math.abs(ev.getRawX() - downX);
-                        float dy = Math.abs(ev.getRawY() - downY);
-                        if (dx > swipeSlopPx && dx > dy * 1.35f) {
-                            isHorizontalSwipe = true;
+                case MotionEvent.ACTION_MOVE: {
+                    float rawDx = ev.getRawX() - downX;
+                    float dx = Math.abs(rawDx);
+                    float dy = Math.abs(ev.getRawY() - downY);
+                    if (!isHorizontalSwipe && dx > swipeSlopPx && dx > dy * 1.2f) {
+                        isHorizontalSwipe = true;
+                        notifyOverlayDragStart();
+                    }
+                    if (isHorizontalSwipe) {
+                        animate().cancel();
+                        setTranslationX(rawDx);
+                        long now = SystemClock.uptimeMillis();
+                        if (now - lastMoveEvalMs >= 12L) {
+                            lastMoveEvalMs = now;
+                            notifyOverlayDragMove(rawDx / density);
                         }
                     }
                     return true;
+                }
                 case MotionEvent.ACTION_UP:
                     if (isHorizontalSwipe) {
-                        float deltaX = ev.getRawX() - downX;
+                        float rawDx = ev.getRawX() - downX;
+                        float deltaCss = rawDx / density;
+                        long elapsedMs = Math.max(1L, SystemClock.uptimeMillis() - downTimeMs);
                         isHorizontalSwipe = false;
-                        if (Math.abs(deltaX) > swipeSlopPx) {
-                            hideNativeAdOverlayInternal();
-                            final int step = deltaX < 0 ? 1 : -1;
-                            if (bridge != null && bridge.getWebView() != null) {
-                                bridge.getWebView().evaluateJavascript(
-                                    "if(typeof window.advanceFeedFromNative==='function'){window.advanceFeedFromNative(" + step + ");}",
-                                    null
-                                );
-                            }
-                        }
+                        notifyOverlayDragEnd(deltaCss, elapsedMs);
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
-                    isHorizontalSwipe = false;
+                    if (isHorizontalSwipe) {
+                        isHorizontalSwipe = false;
+                        notifyOverlayDragEnd(0f, 999L);
+                    }
                     return true;
                 default:
                     return super.onTouchEvent(ev);
@@ -531,11 +690,18 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void ensureNativeAdOverlayCreated() {
-        if (nativeAdOverlayWrapper != null && nativeAdView != null) return;
-
+        if (nativeAdOverlayWrapper != null) return;
         nativeAdOverlayWrapper = new SwipeableNativeAdFrame(this);
         nativeAdOverlayWrapper.setVisibility(View.GONE);
         nativeAdOverlayWrapper.setClipChildren(true);
+
+        ViewGroup contentRoot = findViewById(android.R.id.content);
+        contentRoot.addView(nativeAdOverlayWrapper);
+    }
+
+    private void buildFreshNativeAdView(boolean isDarkTheme) {
+        ensureNativeAdOverlayCreated();
+        nativeAdOverlayWrapper.removeAllViews();
 
         nativeAdView = new NativeAdView(this);
         nativeAdView.setLayoutParams(new FrameLayout.LayoutParams(
@@ -676,25 +842,28 @@ public class MainActivity extends BridgeActivity {
         nativeAdView.setCallToActionView(nativeAdCtaView);
 
         nativeAdOverlayWrapper.addView(nativeAdView);
-
-        ViewGroup contentRoot = findViewById(android.R.id.content);
-        contentRoot.addView(nativeAdOverlayWrapper);
-        applyNativeAdOverlayTheme(true);
+        applyNativeAdOverlayTheme(isDarkTheme);
     }
 
     private void applyNativeAdOverlayTheme(boolean isDarkTheme) {
         if (nativeAdView == null) return;
         boundOverlayDarkTheme = isDarkTheme;
-        int bgColor = isDarkTheme ? Color.parseColor("#1E1D1B") : Color.parseColor("#E6E4DF");
-        int primaryText = isDarkTheme ? Color.parseColor("#E6E4DF") : Color.parseColor("#1E1D1B");
-        int mutedText = isDarkTheme ? Color.parseColor("#BCAE9E") : Color.parseColor("#665D55");
-        int bodyText = isDarkTheme ? Color.parseColor("#D5D0C8") : Color.parseColor("#35302B");
-        int ctaBg = isDarkTheme ? Color.parseColor("#2B2825") : Color.parseColor("#D8D3CA");
-        int ctaStroke = isDarkTheme ? Color.parseColor("#544C44") : Color.parseColor("#BCAE9E");
+        int[] bgGrad = isDarkTheme
+            ? new int[] { Color.parseColor("#3E352E"), Color.parseColor("#2E2722") }
+            : new int[] { Color.parseColor("#F5EFE4"), Color.parseColor("#EAE0D0") };
+        int cardBorder = isDarkTheme ? Color.parseColor("#6B5D4F") : Color.parseColor("#C8B9A6");
+        int primaryText = isDarkTheme ? Color.parseColor("#FAF6F0") : Color.parseColor("#1E1A16");
+        int mutedText = isDarkTheme ? Color.parseColor("#D4C3AE") : Color.parseColor("#6E5F50");
+        int bodyText = isDarkTheme ? Color.parseColor("#EAE2D6") : Color.parseColor("#332C26");
+        int ctaBg = isDarkTheme ? Color.parseColor("#F2E8D9") : Color.parseColor("#26211C");
+        int ctaText = isDarkTheme ? Color.parseColor("#231E19") : Color.parseColor("#FAF6F0");
+        int badgeFill = isDarkTheme ? Color.parseColor("#29231E") : Color.parseColor("#E3D8C6");
+        int badgeStroke = isDarkTheme ? Color.parseColor("#6B5D4F") : Color.parseColor("#C2B29D");
+        int badgeText = isDarkTheme ? Color.parseColor("#D4C3AE") : Color.parseColor("#5C4F42");
 
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(bgColor);
+        GradientDrawable cardBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, bgGrad);
         cardBg.setCornerRadius(dp(16));
+        cardBg.setStroke(dp(1), cardBorder);
         nativeAdView.setBackground(cardBg);
 
         GradientDrawable iconBg = new GradientDrawable();
@@ -705,9 +874,8 @@ public class MainActivity extends BridgeActivity {
         GradientDrawable ctaDrawable = new GradientDrawable();
         ctaDrawable.setColor(ctaBg);
         ctaDrawable.setCornerRadius(dp(24));
-        ctaDrawable.setStroke(dp(1), ctaStroke);
         nativeAdCtaView.setBackground(ctaDrawable);
-        nativeAdCtaView.setTextColor(primaryText);
+        nativeAdCtaView.setTextColor(ctaText);
 
         nativeAdHeadlineView.setTextColor(primaryText);
         nativeAdAdvertiserView.setTextColor(mutedText);
@@ -715,22 +883,41 @@ public class MainActivity extends BridgeActivity {
 
         if (nativeAdBadgeView != null) {
             GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setColor(ctaBg);
+            badgeBg.setColor(badgeFill);
             badgeBg.setCornerRadius(dp(6));
-            badgeBg.setStroke(dp(1), ctaStroke);
+            badgeBg.setStroke(dp(1), badgeStroke);
             nativeAdBadgeView.setBackground(badgeBg);
-            nativeAdBadgeView.setTextColor(mutedText);
+            nativeAdBadgeView.setTextColor(badgeText);
         }
     }
 
-    private void bindNativeAdToVisibleOverlay(NativeAd ad) {
+    private void forceMeasureAndLayoutOverlay(int leftPx, int topPx, int widthPx, int heightPx) {
+        if (nativeAdOverlayWrapper == null || widthPx <= 0 || heightPx <= 0) return;
+        int wSpec = View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY);
+        int hSpec = View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY);
+        nativeAdOverlayWrapper.measure(wSpec, hSpec);
+        nativeAdOverlayWrapper.layout(leftPx, topPx, leftPx + widthPx, topPx + heightPx);
+        nativeAdOverlayWrapper.invalidate();
+    }
+
+    private void bindNativeAdToVisibleOverlay(NativeAd ad, boolean isDarkTheme) {
         if (ad == null) return;
-        ensureNativeAdOverlayCreated();
+        buildFreshNativeAdView(isDarkTheme);
         boundNativeAd = ad;
 
-        boolean hasMedia = ad.getMediaContent() != null &&
-            (ad.getMediaContent().hasVideoContent() || (ad.getImages() != null && !ad.getImages().isEmpty()));
+        Drawable firstImgDrawable = (ad.getImages() != null && !ad.getImages().isEmpty() && ad.getImages().get(0) != null)
+            ? ad.getImages().get(0).getDrawable()
+            : null;
+        boolean hasMedia = ad.getMediaContent() != null && (
+            ad.getMediaContent().hasVideoContent()
+            || ad.getMediaContent().getMainImage() != null
+            || firstImgDrawable != null
+        );
         if (hasMedia && nativeAdMediaView != null) {
+            if (!ad.getMediaContent().hasVideoContent() && ad.getMediaContent().getMainImage() == null && firstImgDrawable != null) {
+                try { ad.getMediaContent().setMainImage(firstImgDrawable); } catch (Exception ignored) {}
+            }
+            nativeAdMediaView.setImageScaleType(ImageView.ScaleType.CENTER_CROP);
             nativeAdMediaView.setMediaContent(ad.getMediaContent());
             nativeAdMediaView.setVisibility(View.VISIBLE);
             nativeAdBodyView.setMaxLines(2);
@@ -780,8 +967,41 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void hideNativeAdOverlayInternal() {
+        isOverlayAnimatingOut = false;
         if (nativeAdOverlayWrapper != null) {
+            nativeAdOverlayWrapper.animate().cancel();
+            nativeAdOverlayWrapper.setTranslationX(0f);
             nativeAdOverlayWrapper.setVisibility(View.GONE);
+        }
+    }
+
+    private void pruneExpiredStandbyAdsLocked(List<NativeAd> toDestroyOut) {
+        long nowElapsed = SystemClock.elapsedRealtime();
+        Iterator<StandbyAdEntry> it = standbyAdQueue.iterator();
+        while (it.hasNext()) {
+            StandbyAdEntry entry = it.next();
+            if (entry == null || entry.ad == null || (nowElapsed - entry.loadedAtMs) >= AD_EXPIRY_MS) {
+                it.remove();
+                if (entry != null && entry.ad != null) {
+                    toDestroyOut.add(entry.ad);
+                }
+            }
+        }
+    }
+
+    private void destroyNativeAdsSafely(List<NativeAd> ads) {
+        if (ads == null || ads.isEmpty()) return;
+        Runnable task = () -> {
+            for (NativeAd ad : ads) {
+                if (ad != null) {
+                    try { ad.destroy(); } catch (Exception ignored) {}
+                }
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else {
+            mainHandler.post(task);
         }
     }
 
@@ -935,7 +1155,7 @@ public class MainActivity extends BridgeActivity {
             MobileAds.initialize(this, initializationStatus -> {
                 isMobileAdsInitialized = true;
                 isMobileAdsInitializing = false;
-                if (pendingPreloadRequest && !isPremiumNativeUser) {
+                if (!isPremiumNativeUser) {
                     pendingPreloadRequest = false;
                     preloadNextNativeAd();
                 }
@@ -968,12 +1188,37 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void preloadNextNativeAd() {
-        synchronized (MainActivity.this) {
-            if (isPremiumNativeUser || isAdLoading || standbyNativeAd != null || !isMobileAdsInitialized) return;
-            isAdLoading = true;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(this::preloadNextNativeAd);
+            return;
         }
+        List<NativeAd> expiredToDestroy = new ArrayList<>();
+        synchronized (MainActivity.this) {
+            pruneExpiredStandbyAdsLocked(expiredToDestroy);
+            if (isPremiumNativeUser || isAdLoading || !isMobileAdsInitialized || !isActivityResumed) {
+                destroyNativeAdsSafely(expiredToDestroy);
+                return;
+            }
+            int targetCap = userHasScrolledFeed ? MAX_STANDBY_ADS : 1;
+            if (standbyAdQueue.size() >= targetCap) {
+                destroyNativeAdsSafely(expiredToDestroy);
+                return;
+            }
+            long nowElapsed = SystemClock.elapsedRealtime();
+            if (nowElapsed < nextAllowedAdLoadElapsedMs) {
+                long delay = Math.max(100L, nextAllowedAdLoadElapsedMs - nowElapsed);
+                mainHandler.removeCallbacks(adRetryRunnable);
+                mainHandler.postDelayed(adRetryRunnable, delay);
+                destroyNativeAdsSafely(expiredToDestroy);
+                return;
+            }
+            isAdLoading = true;
+            mainHandler.removeCallbacks(adRetryRunnable);
+        }
+        destroyNativeAdsSafely(expiredToDestroy);
 
-        AdLoader.Builder builder = new AdLoader.Builder(this, NATIVE_AD_LIVE_UNIT_ID);
+        final String activeUnitId = getActiveNativeAdUnitId();
+        AdLoader.Builder builder = new AdLoader.Builder(this, activeUnitId);
         builder.forNativeAd(nativeAd -> {
             if (isPremiumNativeUser) {
                 try { nativeAd.destroy(); } catch (Exception ignored) {}
@@ -996,18 +1241,25 @@ public class MainActivity extends BridgeActivity {
                     firebaseAnalytics.logEvent("native_ad_paid", b);
                 } catch (Exception ignored) {}
             });
-            NativeAd replacedStandby = null;
+            NativeAd overflowToDestroy = null;
+            boolean shouldTopUp = false;
             synchronized (MainActivity.this) {
-                if (isPremiumNativeUser) {
-                    replacedStandby = nativeAd;
-                } else {
-                    replacedStandby = standbyNativeAd;
-                    standbyNativeAd = nativeAd;
-                }
+                consecutiveAdLoadFailures = 0;
+                nextAllowedAdLoadElapsedMs = 0L;
                 isAdLoading = false;
+                if (isPremiumNativeUser) {
+                    overflowToDestroy = nativeAd;
+                } else {
+                    standbyAdQueue.addLast(new StandbyAdEntry(nativeAd, SystemClock.elapsedRealtime()));
+                    if (standbyAdQueue.size() > MAX_STANDBY_ADS) {
+                        StandbyAdEntry evicted = standbyAdQueue.pollFirst();
+                        overflowToDestroy = evicted != null ? evicted.ad : null;
+                    }
+                    shouldTopUp = isActivityResumed && userHasScrolledFeed && standbyAdQueue.size() < MAX_STANDBY_ADS;
+                }
             }
-            if (replacedStandby != null) {
-                try { replacedStandby.destroy(); } catch (Exception ignored) {}
+            if (overflowToDestroy != null) {
+                try { overflowToDestroy.destroy(); } catch (Exception ignored) {}
             }
             if (isPremiumNativeUser) return;
             try {
@@ -1018,12 +1270,27 @@ public class MainActivity extends BridgeActivity {
                     );
                 }
             } catch (Exception ignored) {}
+            if (shouldTopUp) {
+                mainHandler.removeCallbacks(adRetryRunnable);
+                mainHandler.postDelayed(adRetryRunnable, 600L);
+            }
         });
 
         builder.withAdListener(new AdListener() {
             @Override
             public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
-                isAdLoading = false;
+                long backoffMs;
+                synchronized (MainActivity.this) {
+                    isAdLoading = false;
+                    consecutiveAdLoadFailures++;
+                    backoffMs = consecutiveAdLoadFailures <= 1 ? 4000L
+                        : (consecutiveAdLoadFailures == 2 ? 8000L : 15000L);
+                    nextAllowedAdLoadElapsedMs = SystemClock.elapsedRealtime() + backoffMs;
+                }
+                if (!isPremiumNativeUser && isActivityResumed) {
+                    mainHandler.removeCallbacks(adRetryRunnable);
+                    mainHandler.postDelayed(adRetryRunnable, backoffMs);
+                }
             }
 
             @Override
@@ -1040,32 +1307,51 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onPause() {
+        isActivityResumed = false;
+        mainHandler.removeCallbacks(adRetryRunnable);
+        super.onPause();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
+        isActivityResumed = true;
         if (bridge != null && bridge.getWebView() != null) {
             WebSettings settings = bridge.getWebView().getSettings();
             settings.setTextZoom(100);
+        }
+        if (!isPremiumNativeUser && isMobileAdsInitialized) {
+            preloadNextNativeAd();
         }
     }
 
     @Override
     public void onDestroy() {
+        isActivityResumed = false;
+        mainHandler.removeCallbacks(adRetryRunnable);
         hideNativeAdOverlayInternal();
+        if (nativeAdOverlayWrapper != null) {
+            nativeAdOverlayWrapper.removeAllViews();
+        }
+        nativeAdView = null;
         boundNativeAd = null;
-        NativeAd curToDestroy;
-        NativeAd standbyToDestroy;
+        List<NativeAd> adsToDestroy = new ArrayList<>();
         synchronized (MainActivity.this) {
             currentNativeAdSlotId = null;
-            curToDestroy = currentNativeAd;
-            standbyToDestroy = standbyNativeAd;
-            currentNativeAd = null;
-            standbyNativeAd = null;
+            if (currentNativeAd != null) {
+                adsToDestroy.add(currentNativeAd);
+                currentNativeAd = null;
+            }
+            while (!standbyAdQueue.isEmpty()) {
+                StandbyAdEntry entry = standbyAdQueue.pollFirst();
+                if (entry != null && entry.ad != null) {
+                    adsToDestroy.add(entry.ad);
+                }
+            }
         }
-        if (curToDestroy != null) {
-            try { curToDestroy.destroy(); } catch (Exception ignored) {}
-        }
-        if (standbyToDestroy != null) {
-            try { standbyToDestroy.destroy(); } catch (Exception ignored) {}
+        for (NativeAd ad : adsToDestroy) {
+            try { ad.destroy(); } catch (Exception ignored) {}
         }
         super.onDestroy();
     }
