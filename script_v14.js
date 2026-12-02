@@ -32787,6 +32787,57 @@ function activateNativeAdSlotHelper(slotId) {
     return false;
 }
 
+function prepareCommittedAdSlideIn(cardEl, verse, startCssDeltaX, durationMs = 260) {
+    try {
+        if (!cardEl || !verse || !verse.isAd || isPremiumUser) return false;
+        if (!window.AppSigner || typeof window.AppSigner.slideInNativeAdOverlay !== 'function') return false;
+        if (!verse.adSlotId) verse.adSlotId = 'adslot_' + (++_adSlotSeq);
+
+        let active = false;
+        if (!verse.nativeAdResolved) {
+            active = activateNativeAdSlotHelper(verse.adSlotId);
+            if (active) {
+                verse.nativeAdResolved = true;
+                verse.nativeAdActive = true;
+                if (typeof window.AppSigner.preloadNativeAd === 'function') {
+                    try { window.AppSigner.preloadNativeAd(); } catch (e) {}
+                }
+            }
+        } else if (verse.nativeAdActive) {
+            active = activateNativeAdSlotHelper(verse.adSlotId);
+            if (!active) verse.nativeAdActive = false;
+        }
+        if (!active) return false;
+
+        cardEl.dataset.hasNativeAd = '1';
+        delete cardEl.dataset.standbyPreview;
+        const tag = cardEl.querySelector('.home-ad-tag');
+        if (tag) try { tag.remove(); } catch (e) {}
+        const textEl = cardEl.querySelector('.verse-text');
+        let slot = cardEl.querySelector('.native-ad-overlay-slot');
+        if (textEl && !slot) {
+            textEl.onclick = null;
+            textEl.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: stretch; text-align: center; flex: 1 1 auto; margin-bottom: 8px; padding: 2px 2px 4px 2px; width: 100%; box-sizing: border-box; overflow: hidden;';
+            textEl.innerHTML = '<div class="native-ad-overlay-slot" style="width: 100%; flex: 1; min-height: 220px; border-radius: 16px;"></div>';
+            slot = textEl.querySelector('.native-ad-overlay-slot');
+        } else if (slot) {
+            slot.textContent = '';
+            slot.style.opacity = '1';
+        }
+        if (!slot) return false;
+
+        const rect = slot.getBoundingClientRect();
+        if (rect.width < 120 || rect.height < 120) return false;
+        const shiftX = Number(startCssDeltaX) || 0;
+        const finalLeft = rect.left - shiftX;
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        window.AppSigner.slideInNativeAdOverlay(finalLeft, rect.top, rect.width, rect.height, shiftX, Math.round(durationMs || 260), isDark);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
 function upgradeCenterAdCardIfReady(centerCard) {
     if (!centerCard || isPremiumUser) return;
     const curVerse = verseBatches && Array.isArray(verseBatches.general) ? verseBatches.general[currentVerseIndex.general || 0] : null;
@@ -33170,10 +33221,13 @@ function setupGestures() {
                     stopAudio(true, true, true);
                 }
 
+                const incomingNextVerse = getVerseAtIndex(currentVerseIndex.general + 1);
+                let slidIncomingAd = false;
                 if (activeCard.dataset.hasNativeAd === '1') {
                     finishNativeAdOverlaySwipe(-1);
                 } else {
-                    hideNativeAdOverlay();
+                    slidIncomingAd = prepareCommittedAdSlideIn(neighborCard, incomingNextVerse, width + feedCurrentDeltaX, 260);
+                    if (!slidIncomingAd) hideNativeAdOverlay();
                 }
 
                 const animEase = 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)';
@@ -33239,10 +33293,13 @@ function setupGestures() {
                     stopAudio(true, true, true);
                 }
 
+                const incomingPrevVerse = getVerseAtIndex(currentVerseIndex.general - 1);
+                let slidIncomingPrevAd = false;
                 if (activeCard.dataset.hasNativeAd === '1') {
                     finishNativeAdOverlaySwipe(1);
                 } else {
-                    hideNativeAdOverlay();
+                    slidIncomingPrevAd = prepareCommittedAdSlideIn(neighborCard, incomingPrevVerse, -width + feedCurrentDeltaX, 260);
+                    if (!slidIncomingPrevAd) hideNativeAdOverlay();
                 }
 
                 const animEase = 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)';
@@ -37169,6 +37226,9 @@ function renderFeedCard(index, direction = 'none') {
         }
         stage.appendChild(card);
         void card.offsetWidth;
+        if (!oldCenterHadNativeAd && verse && verse.isAd) {
+            prepareCommittedAdSlideIn(card, verse, direction === 'next' ? width : -width, 280);
+        }
 
         oldCards.forEach(oldCard => {
             oldCard.style.transition = animEase;
@@ -42924,18 +42984,20 @@ async function initRevenueCat() {
                 _setVerifiedPremium(false);
             }
             
-            // Fetch offerings in background
-            try {
-                const offerings = await Purchases.getOfferings();
-                if (offerings && offerings.current && offerings.current.availablePackages) {
-                    rcPackages = offerings.current.availablePackages;
-                    if (document.getElementById('premium-packages')) {
-                        renderPremiumPackages();
+            // Fetch offerings truly in the background so AdMob startup is NEVER delayed waiting for Play Store prices
+            (async () => {
+                try {
+                    const offerings = await Purchases.getOfferings();
+                    if (offerings && offerings.current && offerings.current.availablePackages) {
+                        rcPackages = offerings.current.availablePackages;
+                        if (document.getElementById('premium-packages')) {
+                            renderPremiumPackages();
+                        }
                     }
+                } catch (offErr) {
+                    console.warn("Offerings fetch error:", offErr);
                 }
-            } catch (offErr) {
-                console.warn("Offerings fetch error:", offErr);
-            }
+            })();
         }
     } catch (e) {
         console.error("RevenueCat Init Error:", e);
@@ -43255,7 +43317,10 @@ async function restorePurchases() {
     }
 }
 
-window.addEventListener('load', async () => {
+let _monetizationBootStarted = false;
+async function bootMonetizationEarly() {
+    if (_monetizationBootStarted) return;
+    _monetizationBootStarted = true;
     await initRevenueCat();
     if (window.AppSigner && typeof window.AppSigner.initAdsWithConsent === 'function') {
         try { window.AppSigner.initAdsWithConsent(Boolean(_isPremiumUser)); } catch (e) {}
@@ -43265,7 +43330,13 @@ window.addEventListener('load', async () => {
     } else if (!_isPremiumUser) {
         await initAdMob();
     }
-});
+}
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => { bootMonetizationEarly(); });
+} else {
+    bootMonetizationEarly();
+}
+window.addEventListener('load', () => { bootMonetizationEarly(); });
 
 
 // --- Offline / Online Account & Premium Preservation ---

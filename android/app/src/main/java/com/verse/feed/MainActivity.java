@@ -84,6 +84,7 @@ public class MainActivity extends BridgeActivity {
     private int lastOverlayWidthPx = -1;
     private int lastOverlayHeightPx = -1;
     private volatile boolean isOverlayAnimatingOut = false;
+    private volatile boolean isOverlayAnimatingIn = false;
 
     private SwipeableNativeAdFrame nativeAdOverlayWrapper = null;
     private NativeAdView nativeAdView = null;
@@ -308,7 +309,7 @@ public class MainActivity extends BridgeActivity {
                                 hideNativeAdOverlayInternal();
                                 return;
                             }
-                            if (isOverlayAnimatingOut) {
+                            if (isOverlayAnimatingOut || isOverlayAnimatingIn) {
                                 return;
                             }
                             final NativeAd ad;
@@ -378,9 +379,99 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @JavascriptInterface
+                public void slideInNativeAdOverlay(float cssLeft, float cssTop, float cssWidth, float cssHeight, float startCssDeltaX, int durationMs, boolean isDarkTheme) {
+                    MainActivity.this.runOnUiThread(() -> {
+                        try {
+                            if (isPremiumNativeUser) {
+                                hideNativeAdOverlayInternal();
+                                return;
+                            }
+                            final NativeAd ad;
+                            synchronized (MainActivity.this) {
+                                ad = currentNativeAd;
+                            }
+                            if (ad == null || bridge == null || bridge.getWebView() == null) {
+                                hideNativeAdOverlayInternal();
+                                return;
+                            }
+                            ensureNativeAdOverlayCreated();
+
+                            WebView wv = bridge.getWebView();
+                            float density = getResources().getDisplayMetrics().density;
+                            int[] wvLoc = new int[2];
+                            wv.getLocationInWindow(wvLoc);
+
+                            ViewGroup contentRoot = findViewById(android.R.id.content);
+                            int[] rootLoc = new int[2];
+                            contentRoot.getLocationInWindow(rootLoc);
+
+                            int leftPx = Math.max(0, Math.round((wvLoc[0] - rootLoc[0]) + (cssLeft * density)));
+                            int topPx = Math.max(0, Math.round((wvLoc[1] - rootLoc[1]) + (cssTop * density)));
+                            int widthPx = Math.max(dp(200), Math.round(cssWidth * density));
+                            int heightPx = Math.max(dp(180), Math.round(cssHeight * density));
+
+                            boolean needsNewBind = (boundNativeAd != ad || nativeAdView == null);
+                            boolean wasHidden = (nativeAdOverlayWrapper.getVisibility() != View.VISIBLE);
+                            boolean geomChanged = needsNewBind || wasHidden
+                                || Math.abs(leftPx - lastOverlayLeftPx) > 1
+                                || Math.abs(topPx - lastOverlayTopPx) > 1
+                                || Math.abs(widthPx - lastOverlayWidthPx) > 1
+                                || Math.abs(heightPx - lastOverlayHeightPx) > 1;
+
+                            if (geomChanged) {
+                                lastOverlayLeftPx = leftPx;
+                                lastOverlayTopPx = topPx;
+                                lastOverlayWidthPx = widthPx;
+                                lastOverlayHeightPx = heightPx;
+                                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(widthPx, heightPx);
+                                lp.leftMargin = leftPx;
+                                lp.topMargin = topPx;
+                                nativeAdOverlayWrapper.setLayoutParams(lp);
+                            }
+
+                            isOverlayAnimatingOut = false;
+                            nativeAdOverlayWrapper.animate().cancel();
+                            nativeAdOverlayWrapper.setAlpha(1.0f);
+                            nativeAdOverlayWrapper.setVisibility(View.VISIBLE);
+                            nativeAdOverlayWrapper.bringToFront();
+
+                            if (needsNewBind) {
+                                bindNativeAdToVisibleOverlay(ad, isDarkTheme);
+                                forceMeasureAndLayoutOverlay(leftPx, topPx, widthPx, heightPx);
+                            } else if (boundOverlayDarkTheme == null || boundOverlayDarkTheme.booleanValue() != isDarkTheme) {
+                                applyNativeAdOverlayTheme(isDarkTheme);
+                                forceMeasureAndLayoutOverlay(leftPx, topPx, widthPx, heightPx);
+                            } else if (geomChanged) {
+                                forceMeasureAndLayoutOverlay(leftPx, topPx, widthPx, heightPx);
+                            }
+
+                            int clampedDuration = Math.max(120, Math.min(340, durationMs));
+                            float startPx = startCssDeltaX * density;
+                            if (Math.abs(startPx) < 2f) {
+                                isOverlayAnimatingIn = false;
+                                nativeAdOverlayWrapper.setTranslationX(0f);
+                            } else {
+                                isOverlayAnimatingIn = true;
+                                nativeAdOverlayWrapper.setTranslationX(startPx);
+                                nativeAdOverlayWrapper.animate()
+                                    .translationX(0f)
+                                    .setDuration(clampedDuration)
+                                    .setInterpolator(new DecelerateInterpolator())
+                                    .withEndAction(() -> isOverlayAnimatingIn = false)
+                                    .start();
+                            }
+                        } catch (Exception e) {
+                            isOverlayAnimatingIn = false;
+                            e.printStackTrace();
+                        }
+                    });
+                }
+
+                @JavascriptInterface
                 public void setNativeAdOverlayOffset(float cssDeltaX) {
                     MainActivity.this.runOnUiThread(() -> {
                         if (nativeAdOverlayWrapper != null && nativeAdOverlayWrapper.getVisibility() == View.VISIBLE && !isOverlayAnimatingOut) {
+                            isOverlayAnimatingIn = false;
                             nativeAdOverlayWrapper.animate().cancel();
                             float density = getResources().getDisplayMetrics().density;
                             nativeAdOverlayWrapper.setTranslationX(cssDeltaX * density);
@@ -391,6 +482,7 @@ public class MainActivity extends BridgeActivity {
                 @JavascriptInterface
                 public void finishNativeAdOverlaySwipe(int exitDirection) {
                     MainActivity.this.runOnUiThread(() -> {
+                        isOverlayAnimatingIn = false;
                         if (nativeAdOverlayWrapper == null || nativeAdOverlayWrapper.getVisibility() != View.VISIBLE) {
                             isOverlayAnimatingOut = false;
                             return;
@@ -968,6 +1060,7 @@ public class MainActivity extends BridgeActivity {
 
     private void hideNativeAdOverlayInternal() {
         isOverlayAnimatingOut = false;
+        isOverlayAnimatingIn = false;
         if (nativeAdOverlayWrapper != null) {
             nativeAdOverlayWrapper.animate().cancel();
             nativeAdOverlayWrapper.setTranslationX(0f);
@@ -1199,7 +1292,7 @@ public class MainActivity extends BridgeActivity {
                 destroyNativeAdsSafely(expiredToDestroy);
                 return;
             }
-            int targetCap = userHasScrolledFeed ? MAX_STANDBY_ADS : 1;
+            int targetCap = userHasScrolledFeed ? MAX_STANDBY_ADS : 2;
             if (standbyAdQueue.size() >= targetCap) {
                 destroyNativeAdsSafely(expiredToDestroy);
                 return;
@@ -1255,7 +1348,8 @@ public class MainActivity extends BridgeActivity {
                         StandbyAdEntry evicted = standbyAdQueue.pollFirst();
                         overflowToDestroy = evicted != null ? evicted.ad : null;
                     }
-                    shouldTopUp = isActivityResumed && userHasScrolledFeed && standbyAdQueue.size() < MAX_STANDBY_ADS;
+                    int targetCap = userHasScrolledFeed ? MAX_STANDBY_ADS : 2;
+                    shouldTopUp = isActivityResumed && standbyAdQueue.size() < targetCap;
                 }
             }
             if (overflowToDestroy != null) {
@@ -1272,7 +1366,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {}
             if (shouldTopUp) {
                 mainHandler.removeCallbacks(adRetryRunnable);
-                mainHandler.postDelayed(adRetryRunnable, 600L);
+                mainHandler.postDelayed(adRetryRunnable, 50L);
             }
         });
 
