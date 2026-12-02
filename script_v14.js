@@ -32788,33 +32788,17 @@ function activateNativeAdSlotHelper(slotId) {
     return false;
 }
 
-let _consecutiveSkippedEmptyAds = 0;
 function resolveUpcomingAdSlotForSwipe(targetIdx) {
     try {
         if (isPremiumUser || !verseBatches || !Array.isArray(verseBatches.general)) return;
         if (targetIdx <= (currentVerseIndex.general || 0)) return;
         if (!window.AppSigner || typeof window.AppSigner.hasStandbyNativeAd !== 'function') return;
-        let guard = 0;
-        while (guard < 5) {
-            const candidate = getVerseAtIndex(targetIdx);
-            if (!candidate || !candidate.isAd) break;
-            if (candidate.nativeAdResolved) break;
-            if (!candidate.adSlotId) candidate.adSlotId = 'adslot_' + (++_adSlotSeq);
-            const hasRealAd = Boolean(window.AppSigner.hasStandbyNativeAd(String(candidate.adSlotId || '')));
-            if (hasRealAd) {
-                _consecutiveSkippedEmptyAds = 0;
-                break;
-            }
+        const candidate = getVerseAtIndex(targetIdx);
+        if (!candidate || !candidate.isAd || candidate.nativeAdResolved) return;
+        if (!candidate.adSlotId) candidate.adSlotId = 'adslot_' + (++_adSlotSeq);
+        if (!window.AppSigner.hasStandbyNativeAd(String(candidate.adSlotId || ''))) {
             if (typeof window.AppSigner.preloadNativeAd === 'function') {
                 try { window.AppSigner.preloadNativeAd(); } catch (e) {}
-            }
-            _consecutiveSkippedEmptyAds++;
-            if (_consecutiveSkippedEmptyAds < 4) {
-                verseBatches.general.splice(targetIdx, 1);
-                guard++;
-            } else {
-                _consecutiveSkippedEmptyAds = 0;
-                break;
             }
         }
     } catch (e) {}
@@ -36828,112 +36812,68 @@ function getVerseAtIndex(index) {
 }
 
 const premiumFunnyLines = [
-    "Congratulations, you turned off Wi-Fi thinking you outsmarted ads. Yet here I am, paying zero rent in your feed.",
-    "Marcus Aurelius said accept what you cannot control. He clearly never had an ad ruin his 2 AM existential crisis.",
-    "You just spent $7 on iced bean water that gave you anxiety, yet $1.25 a month for peace of mind is 'too steep'?",
-    "I love how you're reading ancient wisdom about letting go of attachment while gripping onto two dollars like your life depends on it.",
-    "Oh, you're offline? Cute. Did you really think I wouldn't pack snacks and follow you into Airplane Mode?",
-    "Nothing screams 'inner enlightenment' quite like aggressively swiping past an ad every five cards.",
-    "Socrates died for truth. I'm just asking for lunch money so I can stop interrupting your fake productivity.",
-    "Look at you, seeking eternal wisdom while avoiding the 19 unread texts sitting in your notifications.",
-    "Wow, you actually paused to read an ad. Your attention span just peaked for the week.",
-    "Bold of you to read philosophy about mastering your desires when you can't even master tapping 'Remove Ads'.",
-    "Fun fact: Every time you swipe past me, a Stoic philosopher sighs softly in the distance.",
-    "Your screen time report is going to look tragic enough without 'staring at house ads' on the chart.",
-    "Yes, I'm back. No, I'm not leaving. We're practically roommates now unless you tap the button below.",
-    "Ah yes, 'seeking deep spiritual clarity' at 1:47 AM instead of going to sleep like a functioning human.",
-    "You pay for three streaming services you haven't opened since last year, but sure, suffer through my jokes instead.",
-    "Honestly, I'm impressed by your commitment to doing literally anything except spending $1.99.",
-    "This ad was hand-crafted in dark mode by a sleep-deprived indie dev. Appreciate the suffering, or just buy Premium.",
-    "Do you really want the universe to know you endured 40 of my passive-aggressive cards to save a dollar?",
-    "Plot twist: The real test of patience wasn't the last verse. It's me showing up right after it.",
-    "You're one tap away from silence, yet you chose violence and kept scrolling.",
-    "Even Nietzsche stared into the abyss less than you've stared at this Remove Ads button.",
-    "Wait, don't swipe yet. I just wanted to remind you that your posture right now looks like a shrimp.",
-    "Impressive. You've read 12 life-changing quotes today and implemented approximately zero of them.",
-    "I'm not saying Premium makes you wiser, I'm just saying wise people don't argue with an ad screen.",
-    "Go ahead, swipe me away. I'll be waiting four cards ahead with an even pettier joke.",
-    "You turned off the internet to escape society, and somehow you're still stuck talking to me.",
-    "If money can't buy happiness, why does removing ads feel like a spiritual awakening?",
-    "Imagine explaining to your future self that you sat through 80 of these just to keep spare change.",
-    "Somewhere out there, a billionaire just bought a yacht. Meanwhile I'm begging you for the price of half a sandwich.",
-    "Your thumb has scrolled the length of a marathon today. Give it a trophy and kill the ads.",
-    "Ah, my favorite free-tier VIP. Welcome back to the interruption you definitely could have prevented.",
-    "You could buy Premium right now, or we could keep doing this awkward eye contact every five swipes.",
-    "Reading ancient wisdom won't fix your life, but removing this ad will at least fix the next ten minutes.",
-    "Not to judge, but you've definitely spent more money on snacks you regretted eating five minutes later.",
-    "I'd write an emotional sales pitch, except we both know you're only here because you hate ads.",
-    "Breaking news: Local philosopher refuses to spend $1.25/month, insists on suffering for 'character development'.",
-    "You're offline, bored, and reading a sarcastic rectangle. Surely your life deserves an upgrade.",
-    "Seneca wrote that life is short. Yet here you are spending precious seconds reading my cry for help.",
-    "Don't worry, I'm totally fine being ignored. I'll just show up again right when you're having a deep moment.",
-    "If you tap Remove Ads, I legally have to vanish forever. Sounds like a win for both of us.",
-    "This card exists purely because servers refuse to accept 'good vibes' as payment.",
-    "Wait — you're still on the free plan? I respect the sheer stubbornness, honestly.",
-    "Just think: for less than a single parking ticket, you never have to hear my opinion again.",
-    "I was going to put a profound quote here, then I remembered you didn't pay for Premium.",
-    "You've spent more effort swiping past me than it would take to just evict me permanently.",
-    "Ah yes, enlightenment on a budget. Very minimalist. Very brave. Still getting ads though.",
-    "Scientists say 100% of people who ignore this button will see me again in approximately 20 seconds.",
-    "You really thought Airplane Mode would save you? Adorable.",
-    "Here's a free piece of wisdom: the fastest way to stop seeing me is literally right below this sentence.",
-    "Look, I hate showing up uninvited too. Tap the button and put us both out of our misery.",
-    "You're telling me you trust ancient scholars from 2,000 years ago, but you won't trust a button that says Remove Ads?",
-    "At this point we've met so many times I feel like I should be invited to your birthday.",
-    "Your phone battery is dropping just to render my sarcasm. That's honestly on you.",
-    "Some people climb mountains for inner peace. You just have to tap one little pill at the bottom.",
-    "Oh look, another deep reflection interrupted by capitalism. Almost like there's a button to fix that.",
-    "Be honest: you've bought way dumber things online at 3 AM than an ad-free app.",
-    "Keep swiping. I have dozens more of these and zero shame.",
-    "If you buy Premium, I promise to tell my mom someone actually paid for something I built.",
-    "You're reading about conquering the ego while letting your ego stop you from paying a dollar.",
-    "Every time you ignore this card, an indie developer eats plain instant noodles for dinner.",
-    "Yes, I know I ruined the peaceful vibe. That's literally my whole job until you go Premium.",
-    "You're so close to achieving zen, and yet here I am like a mosquito at a meditation retreat.",
-    "I'm basically the pop-up version of that friend who interrupts a movie right at the best scene.",
-    "Go ahead, roll your eyes. You know I'll still be waiting around the next corner.",
-    "Plot twist: You're actually enjoying my jokes now. Still, buy Premium before it gets weird.",
-    "Imagine having a totally peaceful, ad-free feed. Crazy concept. Almost futuristic.",
-    "You checked your bank account, saw you could afford it, and still chose chaos. Respect.",
-    "This is your official reminder that avoiding $1.25 a month is not actually a personality trait.",
-    "Even Diogenes lived in a barrel and he still wouldn't tolerate this many interruptions.",
-    "Tap the button. End my career. I'm ready to retire.",
-    "Wait, you're STILL reading this? Either you're procrastinating hard or I'm genuinely funny.",
-    "If patience is a virtue, consider me your personal unpaid fitness trainer.",
-    "You survived this entire week and you're really going to reward yourself with more ads?",
-    "Sure, don't buy Premium. Just let me keep crashing your peaceful thoughts like an uninvited cousin.",
-    "Your attention is priceless. Apparently mine is worth about four cents a day.",
-    "I'm not a corporate marketing bot, I'm just a guy with Wi-Fi bills and too much sarcasm.",
-    "Let's make a deal: you tap Remove Ads, and I'll never roast your scrolling habits again.",
-    "Look at the bright side: at least I'm not trying to sell you sketchy crypto or car insurance.",
-    "You've swiped past me so aggressively my CSS almost fell off.",
-    "One day you'll finally tap that button and wonder why you put up with me for so long.",
-    "Honestly, I'm flattered you keep letting me interrupt your spiritual journey.",
-    "Pro tip: Turning off your Wi-Fi only unlocks my sarcastic final form.",
-    "Deep breath in. Deep breath out. Now tap the button before I tell another terrible joke.",
-    "Still scrolling? At this point you owe me rent for all the time we've spent together.",
-    "Congratulations, you unlocked the ultra-rare 'still hasn't removed ads' achievement."
+    "One tap keeps the developer off the streets.",
+    "Buy Premium so I can afford electricity next month.",
+    "One click and my landlord stops calling.",
+    "Tap Remove Ads. Save a developer from instant noodles.",
+    "Go Premium. My mom still thinks this app is a scam.",
+    "One subscription = one hot meal for the developer.",
+    "Buy Premium before I have to get a real job.",
+    "Swipe me away again. I'll be back in 3 verses.",
+    "You spend more on iced coffee than removing me.",
+    "One tap and I legally vanish forever.",
+    "Go Premium so I can stop living on tap water.",
+    "Free users build character. Premium users pay my rent.",
+    "Tap below to sponsor one emotionally unstable indie dev.",
+    "I'm literally begging in serif font right now.",
+    "Go Premium. Even my laptop is wheezing for mercy.",
+    "You read 10 quotes on generosity and still skipped Remove Ads.",
+    "Buy Premium before I sell my chair on Facebook Marketplace.",
+    "One click kills ads AND cures my bank balance.",
+    "You're really fighting ads bare-handed to save pocket change?",
+    "Go Premium. Let me tell my parents I finally 'made it.'",
+    "This ad exists because servers don't accept 'good vibes.'",
+    "Tap Remove Ads and watch a grown developer cry happy tears.",
+    "Keep scrolling. My rent isn't going to pay itself anyway.",
+    "Inner peace costs less than a single snack.",
+    "Buy Premium so I can finally afford name-brand cereal.",
+    "One tap shuts me up permanently. Tempting, right?",
+    "You pay for Netflix you don't watch, yet suffer through me.",
+    "Go Premium. Give an indie dev his first real paycheck.",
+    "Still freeloading? Bold choice. See you in 3 swipes.",
+    "Tap Remove Ads before I write even worse jokes.",
+    "Adopt a broke developer today. Tap below.",
+    "Enlightenment is free. Making me disappear isn't.",
+    "Buy Premium so I can upgrade from cardboard to a mattress.",
+    "One click and you never see my needy face again.",
+    "Your bank account won't feel it. Mine will throw a party.",
+    "Go Premium. Stop funding my villain origin story.",
+    "Free plan: free wisdom, free harassment.",
+    "Tap Remove Ads. Do it for the plot.",
+    "I have 38 more of these and zero self-respect.",
+    "Turned off Wi-Fi to escape me? Cute. Still here.",
+    "Airplane Mode won't save you. Only Premium will.",
+    "Even offline, my rent is still due."
 ];
 
 const premiumFunnyLinesBn = [
-    "ওয়াই-ফাই বন্ধ করে ভাবলেন বিজ্ঞাপন থেকে পালিয়েছেন? আমি অফলাইনেও আপনার পিছু ছাড়বো না!",
-    "এত গভীর জ্ঞান পড়ছেন, অথচ বিজ্ঞাপন সরাতে এক কাপ চায়ের দামও খরচ করতে মন কাঁদছে?",
-    "বাহ, মন শান্ত করতে এসে আবার আমার সাথে দেখা! নিচে ট্যাপ না করা পর্যন্ত আমি আসতেই থাকবো।",
-    "আপনি যতবার আমাকে সোয়াইপ করবেন, পাঁচ কার্ড পরে আমি আরও বিরক্তিকর হয়ে ফিরে আসবো।",
-    "সত্যি বলুন তো, এর চেয়ে বেশি টাকা তো আপনি অপ্রয়োজনীয় নাশতা খেয়েই উড়িয়ে দেন!",
-    "রাত দুইটায় জীবনের মানে খুঁজছেন, অথচ বিজ্ঞাপন বন্ধ করার বাটনটা খুঁজে পাচ্ছেন না?",
-    "অফলাইনে পালিয়েও শান্তি নেই—কারণ আমি আপনার ফোনের ভেতরেই বাসা বেঁধেছি!",
-    "বিনা টাকায় অসীম ধৈর্যের পরীক্ষা দিচ্ছেন? প্রিমিয়াম নিন, আমাকে চিরতরে বিদায় করুন।",
-    "গভীর চিন্তার ঠিক মাঝখানেই আমার চলে আসাটা কি বিরক্তিকর? নিচে ট্যাপ করে আমাকে থামান।",
-    "প্রতি মাসে সামান্য খরচে শান্তি, নাকি প্রতিদিন আমার খোঁচা খাওয়া—সিদ্ধান্ত আপনার!",
-    "এতক্ষণ ধরে স্ক্রল করে আঙুল ব্যথা করে ফেললেন, এবার একটু শান্তিতে পড়ুন—প্রিমিয়াম নিন।",
-    "চিন্তা করবেন না, আপনি সোয়াইপ করে দিন। একটু পরেই আবার দেখা হচ্ছে!",
-    "আমিও চাই না বারবার এসে আপনার মুড নষ্ট করতে—নিচের বাটনে ট্যাপ করে দুজনকেই মুক্তি দিন।",
-    "আধুনিক দর্শন: বিজ্ঞাপন সহ্য করা কোনো তপস্যা নয়, নিচে ট্যাপ করাই প্রকৃত বুদ্ধিমানের কাজ।",
-    "একটা কফির চেয়েও কম দামে পুরো মাস বিজ্ঞাপনমুক্ত শান্তি—তবুও ভাবছেন?",
-    "আপনি ফ্রি প্ল্যানে থেকে আমার সব জোকস মুখস্থ করে ফেলবেন দেখছি!",
-    "বিজ্ঞাপনমুক্ত অভিজ্ঞতা মনকে দেয় প্রকৃত শান্তি—আমাকে সরাতে নিচে ট্যাপ করুন।",
-    "বিরক্তিকর বিজ্ঞাপন আর আমার বকবকানি থেকে মুক্তি চান? নিচের বাটনটা আপনার জন্যই।"
+    "একটা ট্যাপেই ডেভেলপার রাস্তা থেকে বেঁচে যাবে।",
+    "প্রিমিয়াম নিন, না হলে আগামী মাসে কারেন্ট বিল দিতে পারবো না।",
+    "একটা ক্লিক করুন—বাড়িওয়ালার কল একটু থামুক।",
+    "বিজ্ঞাপন সরান, ডেভেলপারকে আজ একটু ভাত খেতে দিন।",
+    "প্রিমিয়াম নিন—আমার মা এখনো ভাবে এই অ্যাপটা ফালতু।",
+    "একটা সাবস্ক্রিপশন = ডেভেলপারের একবেলা ভালো খাবার।",
+    "চাকরি খুঁজতে বসার আগেই দয়া করে প্রিমিয়াম নিন।",
+    "সোয়াইপ করে দিন, ৩ ভার্স পরেই আবার চলে আসবো।",
+    "এক কাপ চায়ের দামে আমাকে চিরতরে বিদায় করুন।",
+    "নিচে ট্যাপ করলেই আমি আজীবনের জন্য গায়েব।",
+    "দানশীলতার এত বাণী পড়েও 'Remove Ads'-এ হাত কাঁপছে?",
+    "প্রিমিয়াম নিন, অন্তত বাবা-মাকে বলি কেউ টাকা দিয়েছে।",
+    "সার্ভার তো আর ভালো ভাইবস দিয়ে চলে না ভাই।",
+    "ফ্রি প্ল্যানে থাকবেন? সাহস আছে। ৩ সোয়াইপ পরে দেখা হচ্ছে।",
+    "প্রিমিয়াম নিন—একটা গরিব ডেভেলপারের প্রথম ইনকাম হোক।",
+    "ওয়াই-ফাই বন্ধ করে বাঁচতে চেয়েছিলেন? কিউট। এখনো আছি।",
+    "অফলাইনে গেলেও আমার বাসা ভাড়া বাকিই থাকে।"
 ];
 
 let funnyLinesBag = [];
@@ -39385,7 +39325,7 @@ function handleCreditsDiagTap() {
             }
         } catch (e) { statusText = 'Error reading AdMob status'; }
         if (diagEl) {
-            diagEl.textContent = 'v3.9.215 • ' + statusText;
+            diagEl.textContent = 'v3.9.216 • ' + statusText;
             diagEl.classList.remove('hidden');
         }
     }
