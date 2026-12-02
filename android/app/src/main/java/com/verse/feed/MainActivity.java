@@ -70,8 +70,14 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private static final int MAX_STANDBY_ADS = 3;
+    private static final int MAX_STANDBY_ADS = 2;
     private static final long AD_EXPIRY_MS = 50L * 60L * 1000L;
+    private static final long LIVE_AD_PACING_MS = 2500L;
+    private volatile int nativeAdsLoadedCount = 0;
+    private volatile int nativeAdsFailedCount = 0;
+    private volatile int lastAdErrorCode = -1;
+    private volatile String lastAdErrorMessage = "none";
+    private volatile long lastAdLoadCompletedElapsedMs = 0L;
 
     private Boolean currentAppearanceLight = null;
     private volatile NativeAd currentNativeAd = null;
@@ -230,6 +236,24 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 @JavascriptInterface
+                public String getNativeAdDebugStatus() {
+                    int qSize;
+                    synchronized (MainActivity.this) {
+                        qSize = standbyAdQueue.size();
+                    }
+                    String mode = BuildConfig.DEBUG ? "TEST" : "LIVE";
+                    String errPart = lastAdErrorCode >= 0
+                        ? (" | LastErr: " + lastAdErrorCode + " (" + lastAdErrorMessage + ")")
+                        : " | LastErr: none";
+                    return mode
+                        + " | Loaded: " + nativeAdsLoadedCount
+                        + " | Failed: " + nativeAdsFailedCount
+                        + " | Queue: " + qSize
+                        + " | Loading: " + (isAdLoading ? "yes" : "no")
+                        + errPart;
+                }
+
+                @JavascriptInterface
                 public boolean activateNativeAdForSlot(String slotId) {
                     if (isPremiumNativeUser) return false;
                     userHasScrolledFeed = true;
@@ -257,6 +281,9 @@ public class MainActivity extends BridgeActivity {
                             final NativeAd oldAd = currentNativeAd;
                             currentNativeAd = adToDisplay;
                             currentNativeAdSlotId = (slotId != null && !slotId.isEmpty()) ? slotId : ("slot_" + System.currentTimeMillis());
+                            // Recording a real impression improves AdMob Show Rate, so clear prior NO_FILL backoff cleanly
+                            consecutiveAdLoadFailures = 0;
+                            nextAllowedAdLoadElapsedMs = 0L;
                             destroyNativeAdsSafely(expiredToDestroy);
                             MainActivity.this.runOnUiThread(() -> {
                                 if (isPremiumNativeUser) {
@@ -279,7 +306,8 @@ public class MainActivity extends BridgeActivity {
                                 }
                                 logSimpleEvent("native_ad_shown", "native");
                                 if (isMobileAdsInitialized) {
-                                    preloadNextNativeAd();
+                                    mainHandler.removeCallbacks(adRetryRunnable);
+                                    mainHandler.postDelayed(adRetryRunnable, 1200L);
                                 } else {
                                     pendingPreloadRequest = true;
                                 }
@@ -1292,14 +1320,18 @@ public class MainActivity extends BridgeActivity {
                 destroyNativeAdsSafely(expiredToDestroy);
                 return;
             }
-            int targetCap = userHasScrolledFeed ? MAX_STANDBY_ADS : 2;
+            int targetCap = userHasScrolledFeed ? MAX_STANDBY_ADS : 1;
             if (standbyAdQueue.size() >= targetCap) {
                 destroyNativeAdsSafely(expiredToDestroy);
                 return;
             }
             long nowElapsed = SystemClock.elapsedRealtime();
-            if (nowElapsed < nextAllowedAdLoadElapsedMs) {
-                long delay = Math.max(100L, nextAllowedAdLoadElapsedMs - nowElapsed);
+            long pacingFloor = (lastAdLoadCompletedElapsedMs > 0L && !standbyAdQueue.isEmpty())
+                ? (lastAdLoadCompletedElapsedMs + LIVE_AD_PACING_MS)
+                : 0L;
+            long earliestAllowed = Math.max(nextAllowedAdLoadElapsedMs, pacingFloor);
+            if (nowElapsed < earliestAllowed) {
+                long delay = Math.max(150L, earliestAllowed - nowElapsed);
                 mainHandler.removeCallbacks(adRetryRunnable);
                 mainHandler.postDelayed(adRetryRunnable, delay);
                 destroyNativeAdsSafely(expiredToDestroy);
@@ -1339,6 +1371,8 @@ public class MainActivity extends BridgeActivity {
             synchronized (MainActivity.this) {
                 consecutiveAdLoadFailures = 0;
                 nextAllowedAdLoadElapsedMs = 0L;
+                nativeAdsLoadedCount++;
+                lastAdLoadCompletedElapsedMs = SystemClock.elapsedRealtime();
                 isAdLoading = false;
                 if (isPremiumNativeUser) {
                     overflowToDestroy = nativeAd;
@@ -1348,7 +1382,7 @@ public class MainActivity extends BridgeActivity {
                         StandbyAdEntry evicted = standbyAdQueue.pollFirst();
                         overflowToDestroy = evicted != null ? evicted.ad : null;
                     }
-                    int targetCap = userHasScrolledFeed ? MAX_STANDBY_ADS : 2;
+                    int targetCap = userHasScrolledFeed ? MAX_STANDBY_ADS : 1;
                     shouldTopUp = isActivityResumed && standbyAdQueue.size() < targetCap;
                 }
             }
@@ -1366,7 +1400,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {}
             if (shouldTopUp) {
                 mainHandler.removeCallbacks(adRetryRunnable);
-                mainHandler.postDelayed(adRetryRunnable, 50L);
+                mainHandler.postDelayed(adRetryRunnable, LIVE_AD_PACING_MS);
             }
         });
 
@@ -1374,13 +1408,29 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
                 long backoffMs;
+                int errCode = loadAdError != null ? loadAdError.getCode() : -1;
+                String errMsg = (loadAdError != null && loadAdError.getMessage() != null)
+                    ? loadAdError.getMessage()
+                    : "unknown";
                 synchronized (MainActivity.this) {
                     isAdLoading = false;
+                    nativeAdsFailedCount++;
+                    lastAdErrorCode = errCode;
+                    lastAdErrorMessage = errMsg.length() > 60 ? errMsg.substring(0, 60) : errMsg;
                     consecutiveAdLoadFailures++;
-                    backoffMs = consecutiveAdLoadFailures <= 1 ? 4000L
-                        : (consecutiveAdLoadFailures == 2 ? 8000L : 15000L);
+                    backoffMs = consecutiveAdLoadFailures <= 1 ? 2500L
+                        : (consecutiveAdLoadFailures == 2 ? 5000L : 10000L);
                     nextAllowedAdLoadElapsedMs = SystemClock.elapsedRealtime() + backoffMs;
                 }
+                try {
+                    if (firebaseAnalytics != null) {
+                        Bundle b = new Bundle();
+                        b.putInt("error_code", errCode);
+                        b.putString("error_message", errMsg.length() > 80 ? errMsg.substring(0, 80) : errMsg);
+                        b.putString("ad_format", "native");
+                        firebaseAnalytics.logEvent("native_ad_failed", b);
+                    }
+                } catch (Exception ignored) {}
                 if (!isPremiumNativeUser && isActivityResumed) {
                     mainHandler.removeCallbacks(adRetryRunnable);
                     mainHandler.postDelayed(adRetryRunnable, backoffMs);

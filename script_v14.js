@@ -32758,6 +32758,7 @@ window.advanceFeedFromNative = function(delta) {
             setTimeout(syncNativeAdOverlay, 60);
             return;
         }
+        if (step > 0) resolveUpcomingAdSlotForSwipe(targetIdx);
         currentVerseIndex.general = targetIdx;
         const nextVerse = getVerseAtIndex(targetIdx);
         if (nextVerse && !nextVerse.isAd) {
@@ -32785,6 +32786,38 @@ function activateNativeAdSlotHelper(slotId) {
         }
     } catch (e) {}
     return false;
+}
+
+let _consecutiveSkippedEmptyAds = 0;
+function resolveUpcomingAdSlotForSwipe(targetIdx) {
+    try {
+        if (isPremiumUser || !verseBatches || !Array.isArray(verseBatches.general)) return;
+        if (targetIdx <= (currentVerseIndex.general || 0)) return;
+        if (!window.AppSigner || typeof window.AppSigner.hasStandbyNativeAd !== 'function') return;
+        let guard = 0;
+        while (guard < 5) {
+            const candidate = getVerseAtIndex(targetIdx);
+            if (!candidate || !candidate.isAd) break;
+            if (candidate.nativeAdResolved) break;
+            if (!candidate.adSlotId) candidate.adSlotId = 'adslot_' + (++_adSlotSeq);
+            const hasRealAd = Boolean(window.AppSigner.hasStandbyNativeAd(String(candidate.adSlotId || '')));
+            if (hasRealAd) {
+                _consecutiveSkippedEmptyAds = 0;
+                break;
+            }
+            if (typeof window.AppSigner.preloadNativeAd === 'function') {
+                try { window.AppSigner.preloadNativeAd(); } catch (e) {}
+            }
+            _consecutiveSkippedEmptyAds++;
+            if (_consecutiveSkippedEmptyAds < 4) {
+                verseBatches.general.splice(targetIdx, 1);
+                guard++;
+            } else {
+                _consecutiveSkippedEmptyAds = 0;
+                break;
+            }
+        }
+    } catch (e) {}
 }
 
 function prepareCommittedAdSlideIn(cardEl, verse, startCssDeltaX, durationMs = 260) {
@@ -33087,6 +33120,7 @@ function setupGestures() {
 
                 if (!feedNeighborCard) {
                     const nextIdx = currentVerseIndex.general + 1;
+                    resolveUpcomingAdSlotForSwipe(nextIdx);
                     const nextVerse = getVerseAtIndex(nextIdx);
                     if (nextVerse) {
                         feedNeighborCard = createFeedCardDOM(nextVerse, 'card-neighbor');
@@ -33188,6 +33222,7 @@ function setupGestures() {
             if (!neighborCard) {
                 if (feedCurrentDeltaX < 0) {
                     const nextIdx = currentVerseIndex.general + 1;
+                    resolveUpcomingAdSlotForSwipe(nextIdx);
                     const nextVerse = getVerseAtIndex(nextIdx);
                     if (nextVerse) {
                         neighborCard = createFeedCardDOM(nextVerse, 'card-neighbor');
@@ -37314,6 +37349,7 @@ function nextCard(isAuto = false) {
         stopAudio();
     }
 
+    resolveUpcomingAdSlotForSwipe((currentVerseIndex.general || 0) + 1);
     currentVerseIndex.general++;
     if (isPremiumUser) {
         let guard = 0;
@@ -39327,8 +39363,32 @@ function onVoiceChange(val) {
 }
 
 // --- Credits Modal ---
+let _creditsDiagTaps = 0;
+let _creditsDiagResetTimer = null;
 function openCreditsModal() {
+    _creditsDiagTaps = 0;
+    const diagEl = document.getElementById('ad-diag-line');
+    if (diagEl) diagEl.classList.add('hidden');
     openModal(document.getElementById('credits-modal'));
+}
+function handleCreditsDiagTap() {
+    _creditsDiagTaps++;
+    clearTimeout(_creditsDiagResetTimer);
+    _creditsDiagResetTimer = setTimeout(() => { _creditsDiagTaps = 0; }, 2500);
+    if (_creditsDiagTaps >= 3) {
+        _creditsDiagTaps = 0;
+        const diagEl = document.getElementById('ad-diag-line');
+        let statusText = 'Web Preview (no native AdMob)';
+        try {
+            if (window.AppSigner && typeof window.AppSigner.getNativeAdDebugStatus === 'function') {
+                statusText = window.AppSigner.getNativeAdDebugStatus();
+            }
+        } catch (e) { statusText = 'Error reading AdMob status'; }
+        if (diagEl) {
+            diagEl.textContent = 'v3.9.215 • ' + statusText;
+            diagEl.classList.remove('hidden');
+        }
+    }
 }
 
 function closeCreditsModal(event) {
