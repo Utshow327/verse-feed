@@ -70,7 +70,7 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private static final int MAX_STANDBY_ADS = 2;
+    private static final int MAX_STANDBY_ADS = 3;
     private static final long AD_EXPIRY_MS = 50L * 60L * 1000L;
 
     private Boolean currentAppearanceLight = null;

@@ -77,6 +77,7 @@ function _setVerifiedPremium(status) {
         try { localStorage.setItem('isPremiumUser', 'true'); } catch(e){}
         if (!wasPremium) {
             try {
+                if (typeof closeBookNativeAd === 'function') closeBookNativeAd();
                 if (typeof ttsAnnounceSource !== 'undefined') ttsAnnounceSource = localStorage.getItem('ttsAnnounceSource') === 'true';
                 if (typeof ttsRandomVoice !== 'undefined') ttsRandomVoice = localStorage.getItem('ttsRandomVoice') === 'true';
                 // Immediately strip any pre-queued ad cards from the feed so Premium is instantly 100% Ad-Free
@@ -32176,11 +32177,11 @@ let audioAnalyser = null;
 let waveformAnimFrame = null;
 let unlockTriggered = false;
 
-// Random Ad scheduling (every 4th to 6th verse)
+// Random Ad scheduling (every 2 to 3 real verses)
 let adGapBag = [];
 function getNextAdGap() {
     if (adGapBag.length === 0) {
-        adGapBag = [3, 4, 5]; // 3=4th card, 4=5th card, 5=6th card
+        adGapBag = [2, 3, 2, 3];
         for (let i = adGapBag.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
             [adGapBag[i], adGapBag[j]] = [adGapBag[j], adGapBag[i]];
@@ -32599,13 +32600,129 @@ function finishNativeAdOverlaySwipe(exitDirection) {
     } catch (e) {}
 }
 
+let _bookAdNavCount = 0;
+let _lastBookAdShownAt = 0;
+let _bookScrollDistSinceAd = 0;
+let _lastBookScrollTop = 0;
+let _bookScrollAdTimer = null;
+let _isDraggingBookAd = false;
+
+function isBookNativeAdOpen() {
+    const overlay = document.getElementById('book-native-ad-overlay');
+    return !!(overlay && !overlay.classList.contains('hidden'));
+}
+
+function closeBookNativeAd(event) {
+    if (event) {
+        try { event.stopPropagation(); } catch (e) {}
+    }
+    _isDraggingBookAd = false;
+    const overlay = document.getElementById('book-native-ad-overlay');
+    if (overlay) {
+        const card = overlay.querySelector('.book-native-ad-card');
+        if (card) {
+            card.style.transition = '';
+            card.style.transform = '';
+        }
+        overlay.classList.add('hidden');
+    }
+    hideNativeAdOverlay();
+}
+
+function handleBookAdRemoveAds() {
+    closeBookNativeAd();
+    if (typeof openPremiumModal === 'function') {
+        openPremiumModal();
+    }
+}
+
+function maybeShowBookNativeAd(reason = 'chapter') {
+    try {
+        if (isPremiumUser || !appLoaded) return false;
+        if (isBookNativeAdOpen()) return false;
+        if (document.querySelector('.modal-overlay:not(.hidden)')) return false;
+        const bookSec = document.getElementById('read-books');
+        const bookContent = document.getElementById('book-content-view');
+        if (!bookSec || !bookSec.classList.contains('active-section')) return false;
+        if (!bookContent || bookContent.classList.contains('hidden')) return false;
+
+        const now = Date.now();
+        const minGapMs = (reason === 'scroll') ? 45000 : 25000;
+        if (now - _lastBookAdShownAt < minGapMs) return false;
+
+        if (!window.AppSigner || typeof window.AppSigner.hasStandbyNativeAd !== 'function') return false;
+        if (!window.AppSigner.hasStandbyNativeAd('')) {
+            if (typeof window.AppSigner.preloadNativeAd === 'function') {
+                try { window.AppSigner.preloadNativeAd(); } catch (e) {}
+            }
+            return false;
+        }
+
+        const slotId = 'bookslot_' + (++_adSlotSeq);
+        const activated = activateNativeAdSlotHelper(slotId);
+        if (!activated) return false;
+
+        if (typeof window.AppSigner.preloadNativeAd === 'function') {
+            try { window.AppSigner.preloadNativeAd(); } catch (e) {}
+        }
+
+        _lastBookAdShownAt = now;
+        _bookScrollDistSinceAd = 0;
+
+        const overlay = document.getElementById('book-native-ad-overlay');
+        if (!overlay) return false;
+        const card = overlay.querySelector('.book-native-ad-card');
+        if (card) {
+            card.style.transition = '';
+            card.style.transform = '';
+        }
+        const continueBtn = document.getElementById('book-ad-continue-btn');
+        if (continueBtn) continueBtn.textContent = (typeof t === 'function' ? t('Continue') : null) || 'Continue';
+        const removeBtn = document.getElementById('book-ad-remove-btn');
+        if (removeBtn) removeBtn.textContent = (typeof t === 'function' ? t('Remove Ads') : null) || 'Remove Ads';
+
+        overlay.classList.remove('hidden');
+        syncNativeAdOverlay();
+        setTimeout(syncNativeAdOverlay, 60);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
 function syncNativeAdOverlay() {
     try {
         if (!window.AppSigner || typeof window.AppSigner.showNativeAdOverlay !== 'function') return;
+        const hasOpenModal = !!document.querySelector('.modal-overlay:not(.hidden)');
+        if (hasOpenModal) {
+            hideNativeAdOverlay();
+            return;
+        }
+        if (isBookNativeAdOpen()) {
+            const bookSec = document.getElementById('read-books');
+            const isBookActive = !!(appLoaded && bookSec && bookSec.classList.contains('active-section'));
+            if (!isBookActive || isPremiumUser) {
+                closeBookNativeAd();
+                return;
+            }
+            if (_isDraggingBookAd) return;
+            const slot = document.getElementById('book-native-ad-slot');
+            if (!slot) {
+                hideNativeAdOverlay();
+                return;
+            }
+            const rect = slot.getBoundingClientRect();
+            if (rect.width < 120 || rect.height < 120) {
+                hideNativeAdOverlay();
+                return;
+            }
+            const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+            window.AppSigner.showNativeAdOverlay(rect.left, rect.top, rect.width, rect.height, isDark);
+            return;
+        }
         const feedSec = document.getElementById('verse-feed');
         const isFeedActive = !!(appLoaded && feedSec && feedSec.classList.contains('active-section'));
-        const hasOpenModal = !!document.querySelector('.modal-overlay:not(.hidden)');
-        if (!isFeedActive || hasOpenModal) {
+        if (!isFeedActive) {
             hideNativeAdOverlay();
             return;
         }
@@ -32798,6 +32915,8 @@ setInterval(() => {
     const feedSec = document.getElementById('verse-feed');
     if (appLoaded && feedSec && feedSec.classList.contains('active-section') && !isDraggingFeed && !isFeedAnimating) {
         ensureFeedHasCard();
+    } else if (appLoaded && isBookNativeAdOpen() && !_isDraggingBookAd) {
+        syncNativeAdOverlay();
     }
 }, 1200);
 
@@ -33233,6 +33352,12 @@ function setupGestures() {
     }
 
     window.onNativeOverlayDragStart = function() {
+        if (isBookNativeAdOpen()) {
+            _isDraggingBookAd = true;
+            const card = document.querySelector('#book-native-ad-overlay .book-native-ad-card');
+            if (card) card.style.transition = 'none';
+            return;
+        }
         const centerCard = feedStage.querySelector('.verse-card.card-center');
         if (handleStart(0, 0, centerCard)) {
             feedIsHorizontalGesture = true;
@@ -33241,6 +33366,16 @@ function setupGestures() {
 
     window.onNativeOverlayDragMove = function(deltaCss) {
         const dx = Number(deltaCss) || 0;
+        if (isBookNativeAdOpen()) {
+            _isDraggingBookAd = true;
+            const card = document.querySelector('#book-native-ad-overlay .book-native-ad-card');
+            if (card) {
+                card.style.transition = 'none';
+                card.style.transform = `translateX(${dx}px) translateZ(0)`;
+            }
+            setNativeAdOverlayOffset(dx);
+            return;
+        }
         if (!isDraggingFeed || !feedActiveCard) {
             window.onNativeOverlayDragStart();
         }
@@ -33253,6 +33388,28 @@ function setupGestures() {
     window.onNativeOverlayDragEnd = function(deltaCss, elapsedMs) {
         const dx = Number(deltaCss) || 0;
         const elapsed = Math.max(1, Number(elapsedMs) || 1);
+        if (isBookNativeAdOpen()) {
+            _isDraggingBookAd = false;
+            const card = document.querySelector('#book-native-ad-overlay .book-native-ad-card');
+            const velocity = Math.abs(dx) / elapsed;
+            const shouldDismiss = Math.abs(dx) > 75 || (Math.abs(dx) > 20 && velocity > 0.32);
+            if (shouldDismiss) {
+                const dir = dx < 0 ? -1 : 1;
+                if (card) {
+                    card.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+                    card.style.transform = `translateX(${dir * window.innerWidth}px) translateZ(0)`;
+                }
+                finishNativeAdOverlaySwipe(dir);
+                setTimeout(() => closeBookNativeAd(), 230);
+            } else {
+                if (card) {
+                    card.style.transition = 'transform 0.2s cubic-bezier(0.25, 1, 0.5, 1)';
+                    card.style.transform = '';
+                }
+                finishNativeAdOverlaySwipe(0);
+            }
+            return;
+        }
         if (!isDraggingFeed) {
             finishNativeAdOverlaySwipe(0);
             return;
@@ -35995,8 +36152,8 @@ function updateBatchesAfterSettings() {
 function pushVersesWithAdCheck(newBatch) {
     for (let verse of newBatch) {
         if (!isPremiumUser) {
-            // GUARANTEE: Never insert an ad until at least 4 real verses are already in the pool
-            if (verseBatches.general.length >= 4) {
+            // GUARANTEE: Never insert an ad until at least 3 real verses are already in the pool
+            if (verseBatches.general.length >= 3) {
                 if (versesSinceLastAd >= nextAdGap) {
                     verseBatches.general.push(createAdCardItem());
                     versesSinceLastAd = 0;
@@ -37159,6 +37316,9 @@ function goTo(section, isUserTap = false) {
     if (!appLoaded && section !== 'verse-feed') return;
     const targetEl = document.getElementById(section);
     if (!targetEl) return;
+    if (section !== 'read-books' && typeof closeBookNativeAd === 'function') {
+        closeBookNativeAd();
+    }
     if (section !== 'verse-feed' && typeof hideNativeAdOverlay === 'function') {
         hideNativeAdOverlay();
     }
@@ -37199,6 +37359,9 @@ function goTo(section, isUserTap = false) {
         if (typeof syncNativeAdOverlay === 'function') setTimeout(syncNativeAdOverlay, 80);
     }
     if (section === 'read-books') {
+        if (!isPremiumUser && window.AppSigner && typeof window.AppSigner.preloadNativeAd === 'function') {
+            try { window.AppSigner.preloadNativeAd(); } catch (e) {}
+        }
         const n = document.getElementById('nav-books'); if (n) n.classList.add('active-nav');
         const t = document.querySelector('.tab-btn[data-target="read-books"]'); if (t) t.classList.add('active');
         const bookList = document.getElementById('book-list-view');
@@ -37282,6 +37445,12 @@ window.handleAndroidBack = function() {
         const radial = document.getElementById('radial-overlay');
         if (radial && radial.children.length > 0) {
             hideRadialMenu();
+            return true;
+        }
+
+        // 1b. Book section Native Ad break card open -> close it
+        if (typeof isBookNativeAdOpen === 'function' && isBookNativeAdOpen()) {
+            closeBookNativeAd();
             return true;
         }
 
@@ -38380,6 +38549,20 @@ function renderChapter(chapter) {
     const initialBatch = Math.max(30, targetOffset + 15);
     renderBookChapterBatch(initialBatch);
     setupBookChapterScrollListener();
+
+    // Real AdMob Native Ad break in Book Section (1st open & every 2nd chapter switch, only if an ad is preloaded)
+    _lastBookScrollTop = 0;
+    _bookScrollDistSinceAd = 0;
+    if (!isPremiumUser) {
+        _bookAdNavCount++;
+        if (_bookAdNavCount === 1 || (_bookAdNavCount % 2 === 1)) {
+            setTimeout(() => {
+                if (typeof maybeShowBookNativeAd === 'function') {
+                    maybeShowBookNativeAd('chapter');
+                }
+            }, 350);
+        }
+    }
 }
 
 function renderBookChapterBatch(batchSize = 30) {
@@ -38431,6 +38614,22 @@ function setupBookChapterScrollListener() {
         const bookContent = document.getElementById('book-content-view');
         if (!bookContent || bookContent.classList.contains('hidden')) return;
         if (!currentBookChapterState) return;
+
+        if (!isPremiumUser && typeof maybeShowBookNativeAd === 'function') {
+            const curTop = target.scrollTop || 0;
+            const delta = Math.abs(curTop - _lastBookScrollTop);
+            _lastBookScrollTop = curTop;
+            if (delta > 0 && delta < 1200) {
+                _bookScrollDistSinceAd += delta;
+            }
+            if (_bookScrollDistSinceAd >= 1800) {
+                if (_bookScrollAdTimer) clearTimeout(_bookScrollAdTimer);
+                _bookScrollAdTimer = setTimeout(() => {
+                    _bookScrollAdTimer = null;
+                    maybeShowBookNativeAd('scroll');
+                }, 350);
+            }
+        }
         
         if (currentBookChapterRenderedCount >= currentBookChapterState.sortedKeys.length) return;
         

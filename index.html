@@ -14,7 +14,7 @@
             } catch(e) {}
         })();
     </script>
-    <link rel="stylesheet" href="style_v5.css?v=471">
+    <link rel="stylesheet" href="style_v5.css?v=472">
     <link rel="preconnect" href="https://huggingface.co" crossorigin>
     <link rel="dns-prefetch" href="https://huggingface.co">
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
@@ -325,6 +325,19 @@
         </div>
     </div>
 
+    <!-- Book Section Native Ad Break Card -->
+    <div id="book-native-ad-overlay" class="book-ad-overlay hidden" onclick="closeBookNativeAd(event)">
+        <div class="verse-card premium-ad-card book-native-ad-card" onclick="event.stopPropagation()">
+            <div class="verse-text" style="display: flex; flex-direction: column; align-items: center; justify-content: stretch; text-align: center; flex: 1 1 auto; margin-bottom: 10px; padding: 2px 2px 4px 2px; width: 100%; box-sizing: border-box; overflow: hidden;">
+                <div id="book-native-ad-slot" class="native-ad-overlay-slot" style="width: 100%; flex: 1; min-height: 220px; border-radius: 16px;"></div>
+            </div>
+            <div style="width: 100%; display: flex; justify-content: center; gap: 10px; padding-bottom: 6px; flex-shrink: 0;">
+                <button id="book-ad-continue-btn" onclick="closeBookNativeAd()" style="background: var(--card-bg); color: var(--text-color); border: 1px solid var(--glass-border); padding: 11px 22px; border-radius: 24px; font-size: 0.9rem; font-weight: 600; cursor: pointer; font-family: inherit; box-shadow: var(--glass-shadow); letter-spacing: 0.2px;">Continue</button>
+                <button id="book-ad-remove-btn" onclick="handleBookAdRemoveAds()" style="background: var(--card-bg); color: var(--text-color); border: 1px solid var(--glass-border); padding: 11px 22px; border-radius: 24px; font-size: 0.9rem; font-weight: 600; cursor: pointer; font-family: inherit; box-shadow: var(--glass-shadow); letter-spacing: 0.2px;">Remove Ads</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Album Selection Modal -->
     <div id="album-modal" class="modal-overlay hidden" onclick="closeAlbumModal(event)">
         <div class="modal-content" style="max-width: 260px; padding: 18px; text-align: center; border-radius: 20px;" onclick="event.stopPropagation()">
@@ -549,7 +562,7 @@
     <div id="radial-overlay" class="radial-overlay"></div>
     <script src="libs/localforage.min.js"></script>
     <script src="libs/html2canvas.min.js"></script>
-    <script src="script_v14.js?v=618"></script>
+    <script src="script_v14.js?v=619"></script>
 
 
 
