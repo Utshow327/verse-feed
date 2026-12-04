@@ -18,7 +18,7 @@ const PROMOTE_VERSION_CODE = '396';
 
 const LISTINGS = {
     'en-US': {
-        title: 'VerseFeed: Daily Wisdom',
+        title: 'VerseFeed: Philosophy & Faith',
         shortDescription: 'Daily quotes from the Bible, Quran, Gita & Stoic philosophy with offline audio.',
         fullDescription: `Discover daily wisdom, timeless philosophy quotes, and sacred scriptures in one calm, distraction-free feed.
 
