@@ -39325,7 +39325,7 @@ function handleCreditsDiagTap() {
             }
         } catch (e) { statusText = 'Error reading AdMob status'; }
         if (diagEl) {
-            diagEl.textContent = 'v3.9.216 • ' + statusText;
+            diagEl.textContent = 'v3.9.217 • ' + statusText;
             diagEl.classList.remove('hidden');
         }
     }
@@ -40260,6 +40260,7 @@ function saveToAlbum(albumName) {
     if (!isSameAlbum) {
         localStorage.setItem('savedVerses', JSON.stringify(savedVerses));
         showToast(existingIdx > -1 ? ('Moved to ' + albumName) : ('Saved to ' + albumName));
+        if (existingIdx === -1 && typeof maybeTriggerHappyMomentReview === 'function') maybeTriggerHappyMomentReview('bookmark_saved');
     }
     
     closeAlbumModal();
@@ -41088,6 +41089,7 @@ function cycleVerseFolder(verseObj, e) {
         localStorage.setItem('savedVerses', JSON.stringify(savedVerses));
         triggerCloudSync();
         showToast('Saved to Bookmarks (All)');
+        if (typeof maybeTriggerHappyMomentReview === 'function') maybeTriggerHappyMomentReview('bookmark_saved');
     } else {
         const currentAlbum = savedVerses[index].album || 'All';
         if (currentAlbum === 'All' || currentAlbum === 'Default') {
@@ -41182,12 +41184,69 @@ function getLocalizedVerseText(verseObj) {
     return raw;
 }
 
+// --- Google Play In-App Review Happy-Moment Engine (Phiture / Apptentive Best Practices) ---
+function recordActiveReviewDay() {
+    try {
+        const d = new Date();
+        const dayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        let days = [];
+        try { days = JSON.parse(localStorage.getItem('vf_active_days_v1') || '[]'); } catch (e) { days = []; }
+        if (!Array.isArray(days)) days = [];
+        if (!days.includes(dayKey)) {
+            days.push(dayKey);
+            if (days.length > 30) days = days.slice(-30);
+            localStorage.setItem('vf_active_days_v1', JSON.stringify(days));
+        }
+        return days.length;
+    } catch (e) {
+        return 1;
+    }
+}
+recordActiveReviewDay();
+
+let _reviewCheckScheduled = false;
+function maybeTriggerHappyMomentReview(reason) {
+    try {
+        if (!window.AppSigner || typeof window.AppSigner.requestInAppReview !== 'function') return;
+        if (_reviewCheckScheduled) return;
+
+        const happyCount = (parseInt(localStorage.getItem('vf_happy_actions_v1') || '0', 10) || 0) + 1;
+        localStorage.setItem('vf_happy_actions_v1', String(happyCount));
+
+        // Enforce 45-day cooldown between review prompts per Google Play quota best practices
+        const lastPromptTs = parseInt(localStorage.getItem('vf_last_review_prompt_ts') || '0', 10) || 0;
+        const fortyFiveDaysMs = 45 * 24 * 60 * 60 * 1000;
+        if (lastPromptTs > 0 && (Date.now() - lastPromptTs) < fortyFiveDaysMs) return;
+
+        const activeDays = recordActiveReviewDay();
+        const seenCount = (typeof seenVersesList !== 'undefined' && Array.isArray(seenVersesList)) ? seenVersesList.length : 0;
+
+        // Require genuine engagement: either 2+ separate days + 2+ happy actions, OR 15+ verses read + 3+ happy actions
+        const isEngaged = (activeDays >= 2 && happyCount >= 2) || (seenCount >= 15 && happyCount >= 3);
+        if (!isEngaged) return;
+
+        _reviewCheckScheduled = true;
+        setTimeout(() => {
+            _reviewCheckScheduled = false;
+            try {
+                const hasModal = !!document.querySelector('.modal-overlay:not(.hidden)');
+                if (hasModal) return;
+                localStorage.setItem('vf_last_review_prompt_ts', String(Date.now()));
+                trackEvent('happy_moment_review_prompt', { trigger: reason || 'engaged', active_days: activeDays, happy_count: happyCount });
+                window.AppSigner.requestInAppReview();
+            } catch (e) {}
+        }, 1200);
+    } catch (e) {}
+}
+
+const VERSEFEED_PLAY_URL = 'https://play.google.com/store/apps/details?id=com.verse.feed';
+
 function formatVerseForShare(verseObj) {
     if (!verseObj) return '';
     const text = getLocalizedVerseText(verseObj);
     let ref = formatVerseRef(verseObj);
     ref = ref.replace(/^[\[\(]/, '').replace(/[\]\)]$/, '').replace(/^- /, '').trim();
-    return `${text}\n\n${ref}\n\nVerseFeed`;
+    return `"${text}"\n\n— ${ref}\n\nVerseFeed: Daily Wisdom\n${VERSEFEED_PLAY_URL}`;
 }
 
 async function shareTextFallback(text) {
@@ -41239,67 +41298,112 @@ function drawVersePosterToCanvas(verseObj, isDark) {
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    
-    // Background gradient (clean borderless poster)
+
+    // Rich literary gradient background
     const grad = ctx.createLinearGradient(0, 0, width, height);
     if (isDark) {
-        grad.addColorStop(0, '#1F1D1B');
-        grad.addColorStop(1, '#141210');
+        grad.addColorStop(0, '#221F1C');
+        grad.addColorStop(0.55, '#191715');
+        grad.addColorStop(1, '#12100E');
     } else {
-        grad.addColorStop(0, '#C8B8A6');
-        grad.addColorStop(1, '#A99684');
+        grad.addColorStop(0, '#F5EFE4');
+        grad.addColorStop(0.55, '#E9DFCF');
+        grad.addColorStop(1, '#DDD0BC');
     }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
-    
-    // Verse Text
+
+    // Subtle inset rounded card border for high-status social sharing (Instagram / WhatsApp safe zone)
+    const pad = 54;
+    const r = 36;
+    const bx = pad, by = pad, bw = width - pad * 2, bh = height - pad * 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(bx + r, by);
+    ctx.lineTo(bx + bw - r, by);
+    ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+    ctx.lineTo(bx + bw, by + bh - r);
+    ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+    ctx.lineTo(bx + r, by + bh);
+    ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+    ctx.lineTo(bx, by + r);
+    ctx.quadraticCurveTo(bx, by, bx + r, by);
+    ctx.closePath();
+    ctx.strokeStyle = isDark ? 'rgba(247, 231, 206, 0.14)' : 'rgba(30, 29, 27, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // Clean Verse Text
     let rawText = getLocalizedVerseText(verseObj);
     rawText = rawText.replace(/<span class='author-attr'>.*?<\/span>/gm, '');
-    rawText = rawText.replace(/<[^>]*>?/gm, '').trim();
-    
-    ctx.fillStyle = isDark ? '#f7e7ce' : '#1E1D1B';
+    rawText = rawText.replace(/<[^>]*>?/gm, '').replace(/\s+/g, ' ').trim();
+
+    ctx.fillStyle = isDark ? '#F7E7CE' : '#1E1A16';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    
-    let fontSize = rawText.length > 200 ? 36 : (rawText.length > 120 ? 44 : (rawText.length > 60 ? 52 : 58));
-    ctx.font = `600 ${fontSize}px "Times New Roman", serif`;
-    
-    const maxWidth = 880;
-    const words = rawText.split(' ');
+
+    const maxWidth = 840;
+    const maxTextBoxHeight = 610;
+    let fontSize = rawText.length > 260 ? 34 : (rawText.length > 190 ? 38 : (rawText.length > 120 ? 44 : (rawText.length > 65 ? 52 : 58)));
     let lines = [];
-    let currentLine = '';
-    
-    for (let word of words) {
-        const testLine = currentLine ? currentLine + ' ' + word : word;
-        if (ctx.measureText(testLine).width > maxWidth) {
-            lines.push(currentLine);
-            currentLine = word;
-        } else {
-            currentLine = testLine;
+    let lineHeight = fontSize * 1.48;
+
+    while (fontSize >= 26) {
+        ctx.font = `600 ${fontSize}px Georgia, "Times New Roman", serif`;
+        lineHeight = fontSize * 1.48;
+        lines = [];
+        const words = rawText.split(' ');
+        let currentLine = '';
+        for (const word of words) {
+            const testLine = currentLine ? (currentLine + ' ' + word) : word;
+            if (ctx.measureText(testLine).width > maxWidth && currentLine) {
+                lines.push(currentLine);
+                currentLine = word;
+            } else {
+                currentLine = testLine;
+            }
         }
+        if (currentLine) lines.push(currentLine);
+        if (lines.length * lineHeight <= maxTextBoxHeight) break;
+        fontSize -= 3;
     }
-    if (currentLine) lines.push(currentLine);
-    
-    const lineHeight = fontSize * 1.48;
+
     const totalTextHeight = lines.length * lineHeight;
-    let startY = (height / 2) - (totalTextHeight / 2) - 40;
-    
+    const centerZoneY = 475;
+    const startY = centerZoneY - (totalTextHeight / 2) + (lineHeight / 2);
+
     lines.forEach((line, idx) => {
         ctx.fillText(line, width / 2, startY + (idx * lineHeight));
     });
-    
-    // Source Reference (No brackets)
+
+    // Source Reference
     let ref = formatVerseRef(verseObj);
     ref = ref.replace(/^[\[\(]/, '').replace(/[\]\)]$/, '').replace(/^- /, '').trim();
-    ctx.font = `400 32px "Times New Roman", serif`;
-    ctx.fillStyle = isDark ? 'rgba(247, 231, 206, 0.85)' : 'rgba(30, 29, 27, 0.85)';
-    ctx.fillText(ref, width / 2, startY + totalTextHeight + 50);
-    
-    // Branding with clean space
-    ctx.font = `500 24px "Times New Roman", serif`;
-    ctx.fillStyle = isDark ? 'rgba(247, 231, 206, 0.45)' : 'rgba(30, 29, 27, 0.45)';
-    ctx.fillText('VerseFeed', width / 2, startY + totalTextHeight + 110);
-    
+    const refY = Math.min(845, startY + ((lines.length - 1) * lineHeight) + 68);
+    ctx.font = `500 30px Georgia, "Times New Roman", serif`;
+    ctx.fillStyle = isDark ? 'rgba(247, 231, 206, 0.82)' : 'rgba(30, 26, 22, 0.80)';
+    ctx.fillText(ref.toUpperCase(), width / 2, refY);
+
+    // Subtle Brand + Action Footer (anchored cleanly in bottom safe zone per YouVersion / Motivation viral loop principles)
+    const dividerY = 930;
+    ctx.strokeStyle = isDark ? 'rgba(247, 231, 206, 0.22)' : 'rgba(30, 26, 22, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(width / 2 - 44, dividerY);
+    ctx.lineTo(width / 2 + 44, dividerY);
+    ctx.stroke();
+
+    ctx.font = `600 23px Georgia, "Times New Roman", serif`;
+    ctx.fillStyle = isDark ? 'rgba(247, 231, 206, 0.62)' : 'rgba(30, 26, 22, 0.62)';
+    ctx.fillText(isPremiumUser ? 'VERSEFEED' : 'VERSEFEED  •  DAILY WISDOM', width / 2, 966);
+
+    if (!isPremiumUser) {
+        ctx.font = `400 18px sans-serif`;
+        ctx.fillStyle = isDark ? 'rgba(247, 231, 206, 0.38)' : 'rgba(30, 26, 22, 0.42)';
+        ctx.fillText('Available on Google Play', width / 2, 996);
+    }
+
     return canvas;
 }
 
@@ -41334,11 +41438,13 @@ async function generateAndShareImage(verseObj, elementId) {
                     
                     if (uriRes && uriRes.uri) {
                         await Share.share({
-                            title: 'VerseFeed',
+                            title: 'VerseFeed: Daily Wisdom',
                             text: text,
                             files: [uriRes.uri],
                             dialogTitle: 'Share Verse'
                         });
+                        trackEvent('verse_shared', { method: 'native_image', book: verseObj.book || '' });
+                        if (typeof maybeTriggerHappyMomentReview === 'function') maybeTriggerHappyMomentReview('verse_shared');
                         return;
                     }
                 } catch (nativeShareErr) {

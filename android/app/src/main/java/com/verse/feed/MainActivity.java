@@ -49,6 +49,9 @@ import com.google.android.gms.ads.nativead.MediaView;
 import com.google.android.gms.ads.nativead.NativeAd;
 import com.google.android.gms.ads.nativead.NativeAdOptions;
 import com.google.android.gms.ads.nativead.NativeAdView;
+import com.google.android.play.core.review.ReviewInfo;
+import com.google.android.play.core.review.ReviewManager;
+import com.google.android.play.core.review.ReviewManagerFactory;
 import com.google.android.ump.ConsentInformation;
 import com.google.android.ump.ConsentRequestParameters;
 import com.google.android.ump.UserMessagingPlatform;
@@ -128,18 +131,17 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        EdgeToEdge.enable(
+            this,
+            SystemBarStyle.dark(Color.TRANSPARENT),
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        );
         super.onCreate(savedInstanceState);
         try {
             firebaseAnalytics = FirebaseAnalytics.getInstance(this);
         } catch (Exception e) {
             e.printStackTrace();
         }
-
-        EdgeToEdge.enable(
-            this,
-            SystemBarStyle.dark(Color.TRANSPARENT),
-            SystemBarStyle.dark(Color.TRANSPARENT)
-        );
 
         // Safety fallback: JS normally calls AppSigner.initAdsWithConsent(isPremium) right after RevenueCat resolves.
         // Only run UMP automatically if JS hasn't called it within 4.5s and user is not Premium.
@@ -233,6 +235,29 @@ public class MainActivity extends BridgeActivity {
                 @JavascriptInterface
                 public boolean isDebugBuild() {
                     return BuildConfig.DEBUG;
+                }
+
+                @JavascriptInterface
+                public void requestInAppReview() {
+                    MainActivity.this.runOnUiThread(() -> {
+                        try {
+                            ReviewManager manager = ReviewManagerFactory.create(MainActivity.this);
+                            manager.requestReviewFlow().addOnCompleteListener(task -> {
+                                if (task.isSuccessful()) {
+                                    ReviewInfo reviewInfo = task.getResult();
+                                    if (reviewInfo != null && !isFinishing() && !isDestroyed()) {
+                                        manager.launchReviewFlow(MainActivity.this, reviewInfo);
+                                        try {
+                                            if (firebaseAnalytics != null) {
+                                                Bundle b = new Bundle();
+                                                firebaseAnalytics.logEvent("in_app_review_launched", b);
+                                            }
+                                        } catch (Exception ignored) {}
+                                    }
+                                }
+                            });
+                        } catch (Exception ignored) {}
+                    });
                 }
 
                 @JavascriptInterface
