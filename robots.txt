@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://utshow327.github.io/verse-feed/sitemap.xml

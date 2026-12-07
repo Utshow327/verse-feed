@@ -14,7 +14,7 @@ const crypto = require('crypto');
 
 const PACKAGE_NAME = 'com.verse.feed';
 const KEY_PATH = path.join(__dirname, 'play-api-key.json');
-const PROMOTE_VERSION_CODE = '396';
+const PROMOTE_VERSION_CODE = '398';
 
 const LISTINGS = {
     'en-US': {
@@ -52,7 +52,7 @@ Questions or ideas? Reach out anytime at versefeed.support@gmail.com—every mes
     },
 
     'bn-BD': {
-        title: 'VerseFeed: প্রতিদিনের জ্ঞান',
+        title: 'VerseFeed: দর্শন ও ধর্মবাণী',
         shortDescription: 'কুরআন, হাদিস, গীতা, বাইবেল ও দর্শনের বাণী—অডিও ও অফলাইন পড়ার সুবিধা।',
         fullDescription: `প্রতিদিন শান্ত মনে পড়ুন বিশ্বধর্ম ও কালজয়ী দর্শনের বাণী—একই অ্যাপে, কোনো ঝামেলা ছাড়াই।
 
@@ -79,7 +79,7 @@ VerseFeed আপনাকে দেয় কুরআন, হাদিস, ভ�
     },
 
     'hi-IN': {
-        title: 'VerseFeed: दैनिक ज्ञान व गीता',
+        title: 'VerseFeed: गीता, दर्शन व विचार',
         shortDescription: 'भगवद्गीता, कुरान, बाइबल और स्टोइक दर्शन के दैनिक विचार, ऑडियो और ऑफलाइन पाठ।',
         fullDescription: `एक शांत और सरल ऐप में पढ़ें विश्व के महान धर्मग्रंथों और अमर दर्शन के दैनिक अनमोल विचार।
 
@@ -106,7 +106,7 @@ VerseFeed आपके लिए भगवद्गीता के श्लो
     },
 
     'id': {
-        title: 'VerseFeed: Hikmah & Kutipan',
+        title: 'VerseFeed: Filsafat & Iman',
         shortDescription: 'Kutipan harian Al-Quran, Hadis, Alkitab, Gita & filsafat Stoik dengan audio.',
         fullDescription: `Temukan hikmah harian, kutipan filsafat, dan ayat kitab suci dalam satu ruang baca yang tenang dan bebas gangguan.
 
@@ -133,7 +133,7 @@ Ada masukan atau pertanyaan? Hubungi kami di versefeed.support@gmail.com.`
     },
 
     'es-419': {
-        title: 'VerseFeed: Sabiduría Diaria',
+        title: 'VerseFeed: Filosofía y Fe',
         shortDescription: 'Frases diarias de la Biblia, Corán, Gita y filosofía estoica con audio offline.',
         fullDescription: `Encuentra sabiduría diaria, filosofía estoica y textos sagrados en un espacio tranquilo y sin distracciones.
 
@@ -160,7 +160,7 @@ DISEÑADO PARA LEER Y ESCUCHAR CON CALMA
     },
 
     'pt-BR': {
-        title: 'VerseFeed: Sabedoria Diária',
+        title: 'VerseFeed: Filosofia e Fé',
         shortDescription: 'Frases diárias da Bíblia, Alcorão, Gita e filosofia estoica com áudio offline.',
         fullDescription: `Descubra sabedoria diária, filosofia estoica e versículos sagrados em um feed calmo e sem distrações.
 
@@ -187,7 +187,7 @@ Sugestões ou suporte: versefeed.support@gmail.com.`
     },
 
     'ar': {
-        title: 'VerseFeed: حكمة وآيات يومية',
+        title: 'VerseFeed: فلسفة وآيات يومية',
         shortDescription: 'آيات وحكم يومية من القرآن والحديث والفلسفة والكتب السماوية مع صوت بدون نت.',
         fullDescription: `اكتشف الحكمة اليومية والفلسفة الخالدة والنصوص الروحية في مساحة قراءة هادئة وبسيطة بعيدًا عن التشتيت.
 
@@ -211,7 +211,7 @@ Sugestões ou suporte: versefeed.support@gmail.com.`
     },
 
     'fr-FR': {
-        title: 'VerseFeed: Sagesse du Jour',
+        title: 'VerseFeed: Philosophie & Foi',
         shortDescription: 'Citations de stoïcisme, Bible, Coran et Gita avec lecture audio hors ligne.',
         fullDescription: `Découvrez chaque jour la sagesse intemporelle de la philosophie et des textes sacrés dans un espace calme et épuré.
 
@@ -238,7 +238,7 @@ Questions ou idées : versefeed.support@gmail.com`
     },
 
     'de-DE': {
-        title: 'VerseFeed: Tägliche Weisheit',
+        title: 'VerseFeed: Glaube & Weisheit',
         shortDescription: 'Tägliche Zitate aus Stoizismus, Philosophie, Bibel, Koran & Gita – auch offline.',
         fullDescription: `Entdecke tägliche Weisheit, zeitlose Philosophie und heilige Schriften in einem ruhigen, ablenkungsfreien Feed.
 
@@ -265,7 +265,7 @@ Fragen oder Feedback: versefeed.support@gmail.com`
     },
 
     'tr-TR': {
-        title: 'VerseFeed: Günlük Bilgelik',
+        title: 'VerseFeed: Felsefe ve İnanç',
         shortDescription: 'Kur\'an, Hadis, Stoacı felsefe, İncil ve Gita\'dan günlük sözler ve sesli okuma.',
         fullDescription: `Sakin ve dikkat dağıtmayan tek bir akışta günlük bilgelik, zamansız felsefe ve kutsal metinleri keşfedin.
 
@@ -289,17 +289,110 @@ HUZURLU OKUMA VE DİNLEME DENEYİMİ
 • Çevrimdışı ve Çok Dilli: İnternetsiz çalışır; Türkçe, İngilizce ve birçok dili destekler.
 
 Öneri ve destek için: versefeed.support@gmail.com`
+    },
+
+    'ur': {
+        title: 'VerseFeed: فلسفہ اور حکمت',
+        shortDescription: 'قرآن، حدیث، فلسفہ اور عالمی صحیفوں کے روزانہ اقوال مع آڈیو اور آف لائن مطالعہ۔',
+        fullDescription: `روزانہ حکمت، لازوال فلسفہ اور مقدس صحیفوں کا مطالعہ کریں—ایک پرسکون اور سادہ ایپ میں۔
+
+VerseFeed قرآن مجید، احادیث مبارکہ، فلسفہ رواقیت (Stoicism) اور عالمی مذاہب و مفکرین کے منتخب اقوال کو ایک خوبصورت سوائیپ فیڈ میں پیش کرتا ہے تاکہ آپ ہر روز چند منٹ سکون اور غور و فکر میں گزار سکیں۔
+
+مقدس کتب اور فلسفہ ایک جگہ
+• اسلام: قرآن کریم کی آیات اور مستند احادیث کے مجموعے
+• فلسفہ اور اسٹوئسزم: مارکس اوریلیس، سینیکا، سقراط اور عظیم مفکرین کے اقوال
+• عالمی صحیفے: بائبل، بھگود گیتا، دھمپد، تورات اور گرو گرنتھ صاحب کا مطالعہ
+
+پرسکون مطالعہ اور سماعت کی سہولیات
+• اپنی پسند کی فیڈ: منتخب کریں کہ آپ کون سی کتابیں یا فلسفہ پڑھنا چاہتے ہیں۔
+• آسان تشریح: کسی بھی آیت یا قول پر ٹیپ کر کے اس کا سادہ مطلب اور سیاق و سباق جانیں۔
+• مکمل کتب لائبریری: مکمل ابواب اور سورتیں کسی بھی وقت ترتیب سے پڑھیں۔
+• آڈیو اور پرسکون موسیقی: اقوال کو واضح آواز اور ہلکی موسیقی کے ساتھ سنیں۔
+• بک مارکس اور شیئرنگ: پسندیدہ اقوال فولڈرز میں محفوظ کریں اور دوستوں کے ساتھ شیئر کریں۔
+• آف لائن اور کثیر لسانی: انٹرنیٹ کے بغیر اردو، انگریزی، عربی اور دیگر زبانوں میں مطالعہ کریں۔
+
+رابطہ اور تجاویز: versefeed.support@gmail.com`
+    },
+
+    'ms': {
+        title: 'VerseFeed: Falsafah & Iman',
+        shortDescription: 'Petikan harian Al-Quran, Hadis, falsafah Stoik & kitab dengan audio offline.',
+        fullDescription: `Temui hikmah harian, falsafah abadi, dan petikan kitab suci dalam satu suapan bacaan yang tenang tanpa gangguan.
+
+VerseFeed menghimpunkan ayat dan petikan bermakna daripada Al-Quran, Hadis, falsafah Stoik, Alkitab, Bhagavad Gita, dan tradisi dunia supaya anda boleh merenung serta mencari ketenangan setiap hari.
+
+KITAB SUCI & FALSAFAH DALAM SATU APLIKASI
+• Islam: Ayat Al-Quran pilihan dan koleksi Hadis sahih
+• Falsafah & Stoikisme: Marcus Aurelius, Seneca, Epictetus dan pemikir klasik
+• Tradisi Dunia: Alkitab, Bhagavad Gita, Dhammapada, Taurat dan Guru Granth Sahib
+
+DIREKA UNTUK BACAAN & PENDENGARAN TENANG
+• Suapan Peribadi: Pilih sendiri tradisi, buku atau topik falsafah yang ingin dibaca.
+• Penerangan Mudah: Ketik mana-mana petikan untuk memahami maksud dan konteksnya dengan jelas.
+• Perpustakaan Buku Penuh: Baca bab demi bab pada bila-bila masa.
+• Audio & Muzik Latar: Dengarkan bacaan suara bersama muzik menenangkan.
+• Penanda Buku & Kongsi: Simpan petikan kegemaran dalam folder dan kongsi kad petikan dengan rakan.
+• Bacaan Offline & Pelbagai Bahasa: Berfungsi tanpa internet dalam Bahasa Melayu, Inggeris, Arab dan banyak lagi.
+
+Maklum balas atau cadangan: versefeed.support@gmail.com`
+    },
+
+    'fil': {
+        title: 'VerseFeed: Pilosopiya at Faith',
+        shortDescription: 'Araw-araw na sipi mula sa Bibliya, Quran, Gita at Stoic philosophy offline.',
+        fullDescription: `Tuklasin ang araw-araw na karunungan, pilosopiya, at banal na kasulatan sa isang tahimik at payapang feed.
+
+Pinagsasama ng VerseFeed ang maiikli at makabuluhang talata mula sa Bibliya, Quran, Bhagavad Gita, Dhammapada, at Stoic philosophy upang makapagnilay at makahanap ng kapayapaan araw-araw—kahit offline.
+
+BANAL NA KASULATAN AT PILOSOPIYA SA ISANG APP
+• Kristiyanismo: Mga talata at buong kabanata ng Banal na Bibliya
+• Pilosopiya at Stoicism: Marcus Aurelius, Seneca, Epictetus, at Socrates
+• Mga Tradisyon ng Mundo: Quran at Hadith, Bhagavad Gita, Dhammapada, Torah, at Guru Granth Sahib
+
+GINAWA PARA SA MAPAYAPANG PAGBABASA AT PAKIKINIG
+• Personalized na Feed: Piliin kung aling mga aklat, pananampalataya, o pilosopiya ang gusto mong makita.
+• Malinaw na Paliwanag: I-tap ang anumang talata upang mabasa ang simpleng paliwanag ng kahulugan nito.
+• Buong Aklatan: Basahin ang kumpletong mga kabanata anumang oras.
+• Audio at Ambient Music: Pakinggan ang mga sipi na binabasa nang malakas habang nagpapahinga.
+• Bookmarks at Pagbabahagi: I-save ang paboritong quotes sa sariling folders at i-share sa mga kaibigan.
+• Offline Reading: Gumagana kahit walang internet sa iba't ibang wika.
+
+Suporta at mungkahi: versefeed.support@gmail.com`
+    },
+
+    'it-IT': {
+        title: 'VerseFeed: Filosofia e Fede',
+        shortDescription: 'Citazioni quotidiane da stoicismo, Bibbia, Corano e Gita con audio offline.',
+        fullDescription: `Scopri saggezza quotidiana, filosofia senza tempo e testi sacri in un unico feed calmo e privo di distrazioni.
+
+VerseFeed raccoglie brevi passaggi significativi dalle grandi tradizioni spirituali e dai pensatori filosofici del mondo per aiutarti a riflettere, imparare e trovare pace interiore ogni giorno.
+
+TESTI SACRI E FILOSOFIA IN UN'UNICA APP
+• Filosofia e Stoicismo: Marco Aurelio, Seneca, Epitteto, Socrate e classici del pensiero
+• Cristianesimo: Versetti della Sacra Bibbia e lettura completa per capitoli
+• Islam: Sacro Corano e raccolte di Hadith
+• Tradizioni orientali ed ebraiche: Bhagavad Gita, Dhammapada, Torah e Guru Granth Sahib
+
+PENSATA PER UNA LETTURA E UN ASCOLTO SERENI
+• Feed personalizzato: Scegli liberamente quali filosofie, libri o tradizioni seguire.
+• Spiegazioni semplici: Tocca qualsiasi versetto o citazione per leggerne il significato e il contesto.
+• Libreria completa: Leggi i libri interi capitolo per capitolo quando desideri approfondire.
+• Lettura audio e musica rilassante: Ascolta i passaggi letti ad alta voce con sottofondo rilassante.
+• Segnalibri e cartelle: Salva le tue citazioni preferite e condividi eleganti card con gli amici.
+• Lettura offline e multilingua: Funziona senza connessione internet in italiano, inglese e molte altre lingue.
+
+Domande o suggerimenti: versefeed.support@gmail.com`
     }
 };
 
 const PROD_RELEASE_NOTES = [
     {
         language: 'en-US',
-        text: '• Smoother, faster card swiping across your daily wisdom feed\n• Improved chapter reading experience in the Books library\n• Faster app startup, reliability improvements, and bug fixes'
+        text: '• Upgraded quote-sharing cards with cleaner typography and dark/light themes\n• Smoother daily feed swiping and improved Books chapter reading\n• Full-screen display polish and stability improvements'
     },
     {
         language: 'bn-BD',
-        text: '• প্রতিদিনের বাণী সোয়াইপ করার অভিজ্ঞতা আরও দ্রুত ও মসৃণ করা হয়েছে\n• বই পড়ার লাইব্রেরি আরও উন্নত করা হয়েছে\n• অ্যাপ চালু হওয়ার গতি বৃদ্ধি ও বাগ ফিক্স'
+        text: '• বাণী শেয়ার করার কার্ড আরও সুন্দর ও আকর্ষণীয় করা হয়েছে\n• প্রতিদিনের ফিড ও বই পড়ার অভিজ্ঞতা আরও মসৃণ করা হয়েছে\n• পারফরম্যান্স ও স্থায়িত্ব উন্নয়ন'
     }
 ];
 
@@ -335,7 +428,7 @@ async function getAccessToken(sa) {
 
 function validateAllListings() {
     let ok = true;
-    console.log('=== VALIDATING ALL 10 STORE LISTINGS ===');
+    console.log(`=== VALIDATING ALL ${Object.keys(LISTINGS).length} STORE LISTINGS ===`);
     for (const [lang, item] of Object.entries(LISTINGS)) {
         const tLen = [...item.title].length;
         const sLen = [...item.shortDescription].length;
@@ -388,6 +481,21 @@ async function main() {
 
     try {
         if (!prodOnly) {
+            const detRes = await fetch(`${base}/edits/${edit.id}/details`, {
+                method: 'PUT',
+                headers,
+                body: JSON.stringify({
+                    defaultLanguage: 'en-US',
+                    contactEmail: 'versefeed.support@gmail.com',
+                    contactWebsite: 'https://utshow327.github.io/verse-feed/'
+                })
+            });
+            const detBody = await detRes.text();
+            if (!detRes.ok) {
+                throw new Error(`Details PUT failed (${detRes.status}): ${detBody}`);
+            }
+            console.log('  Updated app details contactWebsite -> https://utshow327.github.io/verse-feed/');
+
             for (const [lang, item] of Object.entries(LISTINGS)) {
                 const payload = {
                     language: lang,
@@ -413,7 +521,7 @@ async function main() {
             const trackPayload = {
                 track: 'production',
                 releases: [{
-                    name: '3.9.216',
+                    name: '3.9.218',
                     versionCodes: [PROMOTE_VERSION_CODE],
                     status: 'completed',
                     releaseNotes: PROD_RELEASE_NOTES
@@ -445,7 +553,8 @@ async function main() {
         if (!comRes.ok) {
             throw new Error(`Edit commit failed (${comRes.status}): ${comBody}`);
         }
-        console.log('\nSUCCESS! All 10 ASO listings' + (listingsOnly ? '' : ` + v${PROMOTE_VERSION_CODE} (3.9.216) Production release`) + ' committed to Google Play!');
+        const totalLangs = Object.keys(LISTINGS).length;
+        console.log(`\nSUCCESS! ${prodOnly ? '' : `All ${totalLangs} ASO listings + contactWebsite`}${(!prodOnly && !listingsOnly) ? ' + ' : ''}${listingsOnly ? '' : `v${PROMOTE_VERSION_CODE} (3.9.218) Production release`} committed to Google Play!`);
     } catch (err) {
         await fetch(`${base}/edits/${edit.id}`, { method: 'DELETE', headers }).catch(() => {});
         throw err;

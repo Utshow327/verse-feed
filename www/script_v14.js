@@ -32897,8 +32897,9 @@ function upgradeCenterAdCardIfReady(centerCard) {
             textEl.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: stretch; text-align: center; flex: 1 1 auto; margin-bottom: 8px; padding: 2px 2px 4px 2px; width: 100%; box-sizing: border-box; overflow: hidden;';
             textEl.innerHTML = '<div class="native-ad-overlay-slot" style="width: 100%; flex: 1; min-height: 220px; border-radius: 16px;"></div>';
         }
-    } else if (!curVerse.nativeAdActive && centerCard.dataset.standbyPreview === '1') {
+    } else if (!curVerse.nativeAdActive && (centerCard.dataset.standbyPreview === '1' || centerCard.dataset.hasNativeAd === '1')) {
         delete centerCard.dataset.standbyPreview;
+        delete centerCard.dataset.hasNativeAd;
         if (!curVerse.funnyLine) curVerse.funnyLine = getNextFunnyLine();
         if (!centerCard.querySelector('.home-ad-tag')) {
             const tagEl = document.createElement('span');
@@ -39325,7 +39326,7 @@ function handleCreditsDiagTap() {
             }
         } catch (e) { statusText = 'Error reading AdMob status'; }
         if (diagEl) {
-            diagEl.textContent = 'v3.9.217 • ' + statusText;
+            diagEl.textContent = 'v3.9.218 • ' + statusText;
             diagEl.classList.remove('hidden');
         }
     }
@@ -41235,7 +41236,7 @@ function maybeTriggerHappyMomentReview(reason) {
                 trackEvent('happy_moment_review_prompt', { trigger: reason || 'engaged', active_days: activeDays, happy_count: happyCount });
                 window.AppSigner.requestInAppReview();
             } catch (e) {}
-        }, 1200);
+        }, 2000);
     } catch (e) {}
 }
 
@@ -41246,7 +41247,7 @@ function formatVerseForShare(verseObj) {
     const text = getLocalizedVerseText(verseObj);
     let ref = formatVerseRef(verseObj);
     ref = ref.replace(/^[\[\(]/, '').replace(/[\]\)]$/, '').replace(/^- /, '').trim();
-    return `"${text}"\n\n— ${ref}\n\nVerseFeed: Daily Wisdom\n${VERSEFEED_PLAY_URL}`;
+    return `"${text}"\n\n— ${ref}\n\nVerseFeed: Philosophy & Faith\n${VERSEFEED_PLAY_URL}`;
 }
 
 async function shareTextFallback(text) {
@@ -41350,7 +41351,7 @@ function drawVersePosterToCanvas(verseObj, isDark) {
     let lineHeight = fontSize * 1.48;
 
     while (fontSize >= 26) {
-        ctx.font = `600 ${fontSize}px Georgia, "Times New Roman", serif`;
+        ctx.font = `600 ${fontSize}px Georgia, "Times New Roman", serif, sans-serif`;
         lineHeight = fontSize * 1.48;
         lines = [];
         const words = rawText.split(' ');
@@ -41381,7 +41382,7 @@ function drawVersePosterToCanvas(verseObj, isDark) {
     let ref = formatVerseRef(verseObj);
     ref = ref.replace(/^[\[\(]/, '').replace(/[\]\)]$/, '').replace(/^- /, '').trim();
     const refY = Math.min(845, startY + ((lines.length - 1) * lineHeight) + 68);
-    ctx.font = `500 30px Georgia, "Times New Roman", serif`;
+    ctx.font = `500 30px Georgia, "Times New Roman", serif, sans-serif`;
     ctx.fillStyle = isDark ? 'rgba(247, 231, 206, 0.82)' : 'rgba(30, 26, 22, 0.80)';
     ctx.fillText(ref.toUpperCase(), width / 2, refY);
 
@@ -41396,7 +41397,7 @@ function drawVersePosterToCanvas(verseObj, isDark) {
 
     ctx.font = `600 23px Georgia, "Times New Roman", serif`;
     ctx.fillStyle = isDark ? 'rgba(247, 231, 206, 0.62)' : 'rgba(30, 26, 22, 0.62)';
-    ctx.fillText(isPremiumUser ? 'VERSEFEED' : 'VERSEFEED  •  DAILY WISDOM', width / 2, 966);
+    ctx.fillText(isPremiumUser ? 'VERSEFEED' : 'VERSEFEED  •  PHILOSOPHY & FAITH', width / 2, 966);
 
     if (!isPremiumUser) {
         ctx.font = `400 18px sans-serif`;
@@ -41411,7 +41412,7 @@ async function generateAndShareImage(verseObj, elementId) {
     if (!verseObj) return;
     
     try {
-        const isDark = document.body.getAttribute('data-theme') === 'dark';
+        const isDark = (document.documentElement.getAttribute('data-theme') === 'dark') || (document.body.getAttribute('data-theme') === 'dark');
         const canvas = drawVersePosterToCanvas(verseObj, isDark);
         const text = formatVerseForShare(verseObj);
         
@@ -41437,14 +41438,17 @@ async function generateAndShareImage(verseObj, elementId) {
                     });
                     
                     if (uriRes && uriRes.uri) {
+                        const shareStartedAt = Date.now();
                         await Share.share({
-                            title: 'VerseFeed: Daily Wisdom',
+                            title: 'VerseFeed: Philosophy & Faith',
                             text: text,
                             files: [uriRes.uri],
                             dialogTitle: 'Share Verse'
                         });
                         trackEvent('verse_shared', { method: 'native_image', book: verseObj.book || '' });
-                        if (typeof maybeTriggerHappyMomentReview === 'function') maybeTriggerHappyMomentReview('verse_shared');
+                        if ((Date.now() - shareStartedAt) >= 1500 && typeof maybeTriggerHappyMomentReview === 'function') {
+                            maybeTriggerHappyMomentReview('verse_shared');
+                        }
                         return;
                     }
                 } catch (nativeShareErr) {
