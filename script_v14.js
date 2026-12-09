@@ -32275,19 +32275,60 @@ let lastActiveChapterIdx = -1;
 let isProgrammaticScroll = false;
 // (System TTS fallback setup removed, purely using offline Piper TTS)
 
+let _appUpdateCheckInFlight = false;
+let _appUpdateResumeBound = false;
+let _appUpdateFlexListenerBound = false;
+
 async function checkForAppUpdates() {
-    if (!window.Capacitor || !Capacitor.isNative) return;
+    const isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+    if (!isNative || _appUpdateCheckInFlight) return;
+    _appUpdateCheckInFlight = true;
     try {
-        const AppUpdate = Capacitor.Plugins.AppUpdate;
-        if (AppUpdate) {
+        if (!_appUpdateResumeBound && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+            _appUpdateResumeBound = true;
+            try {
+                window.Capacitor.Plugins.App.addListener('appStateChange', ({ isActive }) => {
+                    if (isActive) checkForAppUpdates();
+                });
+            } catch (e) {}
+        }
+        const AppUpdate = window.Capacitor.Plugins && window.Capacitor.Plugins.AppUpdate;
+        if (AppUpdate && typeof AppUpdate.getAppUpdateInfo === 'function') {
             const result = await AppUpdate.getAppUpdateInfo();
-            // 2 = UPDATE_AVAILABLE
-            if (result.updateAvailability === 2 && result.immediateUpdateAllowed) {
+            if (!result) return;
+            // 11 = DOWNLOADED (flexible update ready to install)
+            if (result.installStatus === 11 && typeof AppUpdate.completeFlexibleUpdate === 'function') {
+                await AppUpdate.completeFlexibleUpdate();
+                return;
+            }
+            // 3 = DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS (resume interrupted immediate update)
+            if (result.updateAvailability === 3 && typeof AppUpdate.performImmediateUpdate === 'function') {
                 await AppUpdate.performImmediateUpdate();
+                return;
+            }
+            // 2 = UPDATE_AVAILABLE
+            if (result.updateAvailability === 2) {
+                if (result.immediateUpdateAllowed && typeof AppUpdate.performImmediateUpdate === 'function') {
+                    await AppUpdate.performImmediateUpdate();
+                } else if (result.flexibleUpdateAllowed && typeof AppUpdate.startFlexibleUpdate === 'function') {
+                    if (!_appUpdateFlexListenerBound && typeof AppUpdate.addListener === 'function') {
+                        _appUpdateFlexListenerBound = true;
+                        try {
+                            AppUpdate.addListener('onFlexibleUpdateStateChange', (state) => {
+                                if (state && state.installStatus === 11 && typeof AppUpdate.completeFlexibleUpdate === 'function') {
+                                    AppUpdate.completeFlexibleUpdate().catch(() => {});
+                                }
+                            });
+                        } catch (e) {}
+                    }
+                    await AppUpdate.startFlexibleUpdate();
+                }
             }
         }
     } catch (e) {
-        console.error("App Update check failed:", e);
+        console.warn("App Update check notice:", e);
+    } finally {
+        _appUpdateCheckInFlight = false;
     }
 }
 
@@ -43186,13 +43227,13 @@ function renderPremiumPackages() {
             const userLang = (navigator.language || navigator.userLanguage || '').toLowerCase();
             
             if (userTz.includes('Dhaka') || userLang.includes('bn') || userLang.includes('bd') || currentAppLanguage === 'bn') {
-                annualPrice = "৳১,৬৫০";
-                annualPerMonth = "৳১৩৮";
-                monthlyPrice = "৳২২০";
+                annualPrice = "৳২,১০০";
+                annualPerMonth = "৳১৭৫";
+                monthlyPrice = "৳২৯০";
             } else if (userTz.includes('Kolkata') || userTz.includes('Calcutta') || userLang.includes('in') || currentAppLanguage === 'hi') {
-                annualPrice = "₹1,299";
-                annualPerMonth = "₹108";
-                monthlyPrice = "₹169";
+                annualPrice = "₹1,700";
+                annualPerMonth = "₹142";
+                monthlyPrice = "₹220";
             } else if (userTz.includes('London') || userLang.includes('gb')) {
                 annualPrice = "£12.99";
                 annualPerMonth = "£1.08";
