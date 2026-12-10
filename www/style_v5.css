@@ -2516,6 +2516,22 @@ h2 {
     }
 }
 
+/* Short-height phone landscape breathing room (keeps verse card cleanly above bottom nav pill) */
+@media (orientation: landscape) and (max-height: 520px) {
+    .verse-card {
+        height: 58vh;
+        min-height: 58vh;
+        max-height: 58vh;
+        margin-bottom: 58px;
+    }
+    .verse-text {
+        font-size: 1.25rem;
+    }
+    #top-nav-menu {
+        bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    }
+}
+
 
 .speak-btn.playing-active {
     background: var(--text-color) !important;

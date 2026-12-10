@@ -32583,7 +32583,7 @@ async function initApp() {
         console.error('Initialization error:', error);
     }
 }
-let lastAppliedStatusBarTheme = true;
+let lastAppliedStatusBarTheme = null;
 function updateDarkModeIcon(isDark) {
     if (lastAppliedStatusBarTheme !== isDark && window.AppSigner && typeof window.AppSigner.setStatusBarTheme === 'function') {
         lastAppliedStatusBarTheme = isDark;
