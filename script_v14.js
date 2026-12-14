@@ -40091,7 +40091,11 @@ function renderLanguageList(filterQuery = '') {
     );
 
     if (filtered.length === 0) {
-        container.innerHTML = `<div style="text-align: center; padding: 24px; opacity: 0.6; font-size: 0.9rem; color: var(--text-color);">No languages found matching "${filterQuery}"</div>`;
+        container.textContent = '';
+        const emptyMsg = document.createElement('div');
+        emptyMsg.style.cssText = 'text-align: center; padding: 24px; opacity: 0.6; font-size: 0.9rem; color: var(--text-color);';
+        emptyMsg.textContent = `No languages found matching "${filterQuery}"`;
+        container.appendChild(emptyMsg);
         return;
     }
 
