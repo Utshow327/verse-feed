@@ -13,8 +13,8 @@ android {
         applicationId "com.verse.feed"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 400
-        versionName "3.9.220"
+        versionCode 401
+        versionName "3.9.221"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -42,6 +42,7 @@ android {
             optimization {
                 keepRules {
                     ignoreFrom("com.google.firebase:firebase-auth")
+                    ignoreFrom("com.revenuecat.purchases:purchases-store-amazon")
                 }
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
