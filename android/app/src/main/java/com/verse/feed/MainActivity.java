@@ -2,9 +2,6 @@ package com.verse.feed;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
-import android.content.pm.Signature;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -15,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -36,6 +34,7 @@ import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.SystemBarStyle;
 import androidx.annotation.NonNull;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -58,7 +57,6 @@ import com.google.android.ump.ConsentRequestParameters;
 import com.google.android.ump.UserMessagingPlatform;
 import com.google.firebase.analytics.FirebaseAnalytics;
 import org.json.JSONObject;
-import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -129,6 +127,11 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean umpCanRequestAds = false;
     private ConsentInformation consentInformation = null;
     private FirebaseAnalytics firebaseAnalytics;
+    private final Runnable umpFallbackRunnable = () -> {
+        if (!umpInitStarted && !isPremiumNativeUser && !isFinishing() && !isDestroyed()) {
+            initUmpConsentAndAds();
+        }
+    };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -151,16 +154,12 @@ public class MainActivity extends BridgeActivity {
         try {
             firebaseAnalytics = FirebaseAnalytics.getInstance(this);
         } catch (Exception e) {
-            e.printStackTrace();
+            if (BuildConfig.DEBUG) e.printStackTrace();
         }
 
         // Safety fallback: JS normally calls AppSigner.initAdsWithConsent(isPremium) right after RevenueCat resolves.
         // Only run UMP automatically if JS hasn't called it within 4.5s and user is not Premium.
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-            if (!umpInitStarted && !isPremiumNativeUser) {
-                initUmpConsentAndAds();
-            }
-        }, 4500);
+        mainHandler.postDelayed(umpFallbackRunnable, 4500);
 
         Window window = getWindow();
         window.getDecorView().setBackgroundColor(Color.parseColor("#1F1D1B"));
@@ -182,6 +181,7 @@ public class MainActivity extends BridgeActivity {
             settings.setTextZoom(100);
             settings.setAllowFileAccess(false);
             settings.setAllowContentAccess(false);
+            disableLegacyFileUrlAccess(settings);
 
             webView.addJavascriptInterface(new Object() {
                 @JavascriptInterface
@@ -375,11 +375,12 @@ public class MainActivity extends BridgeActivity {
                             synchronized (MainActivity.this) {
                                 ad = currentNativeAd;
                             }
-                            if (ad == null || bridge == null || bridge.getWebView() == null) {
+                            if (ad == null || bridge == null || bridge.getWebView() == null || isFinishing() || isDestroyed()) {
                                 hideNativeAdOverlayInternal();
                                 return;
                             }
                             ensureNativeAdOverlayCreated();
+                            if (nativeAdOverlayWrapper == null) return;
 
                             WebView wv = bridge.getWebView();
                             float density = getResources().getDisplayMetrics().density;
@@ -387,6 +388,7 @@ public class MainActivity extends BridgeActivity {
                             wv.getLocationInWindow(wvLoc);
 
                             ViewGroup contentRoot = findViewById(android.R.id.content);
+                            if (contentRoot == null) return;
                             int[] rootLoc = new int[2];
                             contentRoot.getLocationInWindow(rootLoc);
 
@@ -432,7 +434,7 @@ public class MainActivity extends BridgeActivity {
                                 forceMeasureAndLayoutOverlay(leftPx, topPx, widthPx, heightPx);
                             }
                         } catch (Exception e) {
-                            e.printStackTrace();
+                            if (BuildConfig.DEBUG) e.printStackTrace();
                         }
                     });
                 }
@@ -449,11 +451,12 @@ public class MainActivity extends BridgeActivity {
                             synchronized (MainActivity.this) {
                                 ad = currentNativeAd;
                             }
-                            if (ad == null || bridge == null || bridge.getWebView() == null) {
+                            if (ad == null || bridge == null || bridge.getWebView() == null || isFinishing() || isDestroyed()) {
                                 hideNativeAdOverlayInternal();
                                 return;
                             }
                             ensureNativeAdOverlayCreated();
+                            if (nativeAdOverlayWrapper == null) return;
 
                             WebView wv = bridge.getWebView();
                             float density = getResources().getDisplayMetrics().density;
@@ -461,6 +464,7 @@ public class MainActivity extends BridgeActivity {
                             wv.getLocationInWindow(wvLoc);
 
                             ViewGroup contentRoot = findViewById(android.R.id.content);
+                            if (contentRoot == null) return;
                             int[] rootLoc = new int[2];
                             contentRoot.getLocationInWindow(rootLoc);
 
@@ -521,7 +525,7 @@ public class MainActivity extends BridgeActivity {
                             }
                         } catch (Exception e) {
                             isOverlayAnimatingIn = false;
-                            e.printStackTrace();
+                            if (BuildConfig.DEBUG) e.printStackTrace();
                         }
                     });
                 }
@@ -609,16 +613,66 @@ public class MainActivity extends BridgeActivity {
                 public boolean openExternalUrl(String url) {
                     if (url == null) return false;
                     final String trimmed = url.trim();
-                    if (!trimmed.startsWith("https://") && !trimmed.startsWith("mailto:")) {
+                    if (trimmed.isEmpty() || trimmed.contains("\n") || trimmed.contains("\r")) {
+                        return false;
+                    }
+                    final Uri parsed;
+                    try {
+                        parsed = Uri.parse(trimmed);
+                    } catch (Exception e) {
+                        return false;
+                    }
+                    final String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase() : "";
+                    if ("https".equals(scheme)) {
+                        if (parsed.getHost() == null || parsed.getHost().trim().isEmpty()) return false;
+                    } else if (!"mailto".equals(scheme)) {
                         return false;
                     }
                     MainActivity.this.runOnUiThread(() -> {
                         try {
-                            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                            Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
+                            if ("https".equals(scheme)) {
+                                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                            }
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                             startActivity(intent);
                         } catch (Exception e) {
-                            e.printStackTrace();
+                            if (BuildConfig.DEBUG) e.printStackTrace();
+                        }
+                    });
+                    return true;
+                }
+
+                @JavascriptInterface
+                public boolean areSystemNotificationsEnabled() {
+                    try {
+                        return NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled();
+                    } catch (Exception e) {
+                        return false;
+                    }
+                }
+
+                @JavascriptInterface
+                public boolean openNotificationSettings() {
+                    MainActivity.this.runOnUiThread(() -> {
+                        try {
+                            Intent intent;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                            } else {
+                                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", getPackageName(), null));
+                            }
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(intent);
+                        } catch (Exception e) {
+                            try {
+                                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", getPackageName(), null));
+                                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(fallback);
+                            } catch (Exception ignored) {}
                         }
                     });
                     return true;
@@ -650,14 +704,9 @@ public class MainActivity extends BridgeActivity {
                                 }
                             });
                         } catch (Exception e) {
-                            e.printStackTrace();
+                            if (BuildConfig.DEBUG) e.printStackTrace();
                         }
                     });
-                }
-
-                @JavascriptInterface
-                public String getSigningCertSHA1() {
-                    return MainActivity.this.getSigningCertSHA1();
                 }
 
                 @JavascriptInterface
@@ -742,6 +791,7 @@ public class MainActivity extends BridgeActivity {
         }
 
         private void notifyOverlayDragMove(float deltaCss) {
+            if (!Float.isFinite(deltaCss)) return;
             if (bridge != null && bridge.getWebView() != null) {
                 bridge.getWebView().evaluateJavascript(
                     "if(typeof window.onNativeOverlayDragMove==='function'){window.onNativeOverlayDragMove(" + deltaCss + ");}",
@@ -751,6 +801,7 @@ public class MainActivity extends BridgeActivity {
         }
 
         private void notifyOverlayDragEnd(float deltaCss, long elapsedMs) {
+            if (!Float.isFinite(deltaCss)) deltaCss = 0f;
             if (bridge != null && bridge.getWebView() != null) {
                 bridge.getWebView().evaluateJavascript(
                     "if(typeof window.onNativeOverlayDragEnd==='function'){window.onNativeOverlayDragEnd(" + deltaCss + "," + elapsedMs + ");}",
@@ -842,11 +893,11 @@ public class MainActivity extends BridgeActivity {
 
     private void ensureNativeAdOverlayCreated() {
         if (nativeAdOverlayWrapper != null) return;
+        ViewGroup contentRoot = findViewById(android.R.id.content);
+        if (contentRoot == null) return;
         nativeAdOverlayWrapper = new SwipeableNativeAdFrame(this);
         nativeAdOverlayWrapper.setVisibility(View.GONE);
         nativeAdOverlayWrapper.setClipChildren(true);
-
-        ViewGroup contentRoot = findViewById(android.R.id.content);
         contentRoot.addView(nativeAdOverlayWrapper);
     }
 
@@ -1284,7 +1335,7 @@ public class MainActivity extends BridgeActivity {
                 },
                 formError -> {
                     notifyWebViewAdPrivacy();
-                    if (!isPremiumNativeUser && consentInformation.getConsentStatus() != ConsentInformation.ConsentStatus.REQUIRED) {
+                    if (!isPremiumNativeUser && consentInformation != null && consentInformation.canRequestAds()) {
                         umpCanRequestAds = true;
                         ensureMobileAdsInitialized();
                         notifyWebViewAdConsentReady();
@@ -1495,6 +1546,12 @@ public class MainActivity extends BridgeActivity {
         if (bridge != null && bridge.getWebView() != null) {
             WebSettings settings = bridge.getWebView().getSettings();
             settings.setTextZoom(100);
+            try {
+                bridge.getWebView().evaluateJavascript(
+                    "if(typeof window.onAppResumeSyncNotifications==='function'){window.onAppResumeSyncNotifications();}",
+                    null
+                );
+            } catch (Exception ignored) {}
         }
         if (!isPremiumNativeUser && isMobileAdsInitialized) {
             preloadNextNativeAd();
@@ -1505,6 +1562,7 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         isActivityResumed = false;
         mainHandler.removeCallbacks(adRetryRunnable);
+        mainHandler.removeCallbacks(umpFallbackRunnable);
         hideNativeAdOverlayInternal();
         if (nativeAdOverlayWrapper != null) {
             nativeAdOverlayWrapper.removeAllViews();
@@ -1531,46 +1589,11 @@ public class MainActivity extends BridgeActivity {
         super.onDestroy();
     }
 
-    public String getSigningCertSHA1() {
+    @SuppressWarnings("deprecation")
+    private void disableLegacyFileUrlAccess(WebSettings settings) {
         try {
-            Signature[] sigs = null;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                PackageInfo info = getPackageManager().getPackageInfo(
-                    getPackageName(),
-                    PackageManager.GET_SIGNING_CERTIFICATES
-                );
-                if (info.signingInfo != null) {
-                    sigs = info.signingInfo.getSigningCertificateHistory();
-                    if (sigs == null || sigs.length == 0) {
-                        sigs = info.signingInfo.getApkContentsSigners();
-                    }
-                }
-            }
-            if (sigs == null || sigs.length == 0) {
-                @SuppressWarnings("deprecation")
-                PackageInfo info = getPackageManager().getPackageInfo(
-                    getPackageName(),
-                    PackageManager.GET_SIGNATURES
-                );
-                sigs = info.signatures;
-            }
-            if (sigs != null && sigs.length > 0) {
-                StringBuilder allSigs = new StringBuilder();
-                MessageDigest md = MessageDigest.getInstance("SHA-1");
-                for (int s = 0; s < sigs.length; s++) {
-                    byte[] digest = md.digest(sigs[s].toByteArray());
-                    if (s > 0) allSigs.append("\n");
-                    for (int i = 0; i < digest.length; i++) {
-                        if (i > 0) allSigs.append(":");
-                        allSigs.append(String.format("%02X", digest[i]));
-                    }
-                    md.reset();
-                }
-                return allSigs.toString();
-            }
-        } catch (Exception e) {
-            return "Error: " + e.getMessage();
-        }
-        return "No certs found";
+            settings.setAllowFileAccessFromFileURLs(false);
+            settings.setAllowUniversalAccessFromFileURLs(false);
+        } catch (Exception ignored) {}
     }
 }

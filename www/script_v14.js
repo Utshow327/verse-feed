@@ -30019,6 +30019,26 @@ async function translateTextAsync(text, targetLang) {
     return task;
 }
 
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function safeJsonParse(raw, fallback) {
+    if (raw === null || raw === undefined || raw === '') return fallback;
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed !== null && parsed !== undefined ? parsed : fallback;
+    } catch (e) {
+        return fallback;
+    }
+}
+
 function applyDynamicVerseTranslation(domElement, rawText, lang = currentAppLanguage, highlightTerms = null) {
     if (!domElement || !rawText) return;
     
@@ -30027,7 +30047,7 @@ function applyDynamicVerseTranslation(domElement, rawText, lang = currentAppLang
 
     const applyHighlight = (txt) => {
         const localized = localizeDigits(txt, targetLang);
-        if (!highlightTerms || highlightTerms.length === 0) return localized;
+        if (!highlightTerms || highlightTerms.length === 0) return escapeHtml(localized);
         return highlightSearchTerms(localized, highlightTerms);
     };
 
@@ -30272,6 +30292,14 @@ function applyLanguageTranslations(langCode = currentAppLanguage) {
     if (userModalDelete) userModalDelete.textContent = t('Delete Account');
     const userModalGuestBtn = document.getElementById('account-signin-btn') || document.querySelector('#user-modal-guest-actions button');
     if (userModalGuestBtn) userModalGuestBtn.textContent = t('Sign In / Sign Up');
+    const guestSettingsLbl = document.getElementById('guest-settings-label');
+    if (guestSettingsLbl) guestSettingsLbl.textContent = t('Settings');
+    const userGoogleBtn = document.getElementById('user-google-btn');
+    if (userGoogleBtn && !googleUser) {
+        const settingsTxt = t('Settings');
+        userGoogleBtn.title = settingsTxt;
+        userGoogleBtn.setAttribute('aria-label', settingsTxt);
+    }
 
     // 7. Update Search Placeholder
     const libSearchInput = document.getElementById('lib-search-input');
@@ -30295,11 +30323,11 @@ function applyLanguageTranslations(langCode = currentAppLanguage) {
 
 function getFirebaseCurrentUid() {
     try {
-        if (googleUser && googleUser.sub) return googleUser.sub;
         if (typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length > 0 && typeof firebase.auth === 'function') {
             const cur = firebase.auth().currentUser;
-            return cur ? cur.uid : null;
+            if (cur && cur.uid) return cur.uid;
         }
+        if (googleUser && googleUser.sub) return googleUser.sub;
     } catch(e) {}
     return null;
 }
@@ -31105,7 +31133,7 @@ function buildExplanationHtml(cleanExplanation, isFallback = false, lang = curre
             <div class="card-explanation-view">
                 <div class="card-explanation-section">
                     <span class="card-exp-badge">${badgeText}</span>
-                    <p class="card-exp-text">${cleanExplanation}</p>
+                    <p class="card-exp-text">${escapeHtml(cleanExplanation)}</p>
                 </div>
             </div>
         `;
@@ -31978,6 +32006,7 @@ try {
 // Migration: Ensure all loaded verses have unique IDs
 if (Array.isArray(savedVerses)) {
     let changed = false;
+    savedVerses = savedVerses.filter(v => v && typeof v === 'object');
     savedVerses.forEach(v => {
         if (!v.id || typeof v.id !== 'string') {
             v.id = 'sv_' + Date.now() + '_' + Math.floor(Math.random()*100000);
@@ -32061,7 +32090,8 @@ function getVerseSig(v) {
 }
 
 let allVersesUsed = { general: new Set() };
-let bookMarkedVerse = JSON.parse(localStorage.getItem('bookMarkedVerse')) || {};
+let bookMarkedVerse = safeJsonParse(localStorage.getItem('bookMarkedVerse'), {});
+if (!bookMarkedVerse || typeof bookMarkedVerse !== 'object' || Array.isArray(bookMarkedVerse)) bookMarkedVerse = {};
 let bookVoiceCurrentVerse = 0;
 let bookVoiceTotalVerses = 0;
 let currentBookContent = {};
@@ -32107,7 +32137,7 @@ let touchEndY = 0;
 let onboardingSelection = new Set();
 // Bookmark / Album state
 let selectedSavedAlbum = null;
-let createdAlbums = JSON.parse(localStorage.getItem('createdAlbums') || '[]');
+let createdAlbums = safeJsonParse(localStorage.getItem('createdAlbums'), []);
 if (!Array.isArray(createdAlbums)) createdAlbums = [];
 
 let audioCtx = null;
@@ -32469,6 +32499,7 @@ async function initApp() {
                     if (audio) safePlayAudio(audio).catch(() => {});
                 }
                 syncFirestoreOnResumeIfNeeded();
+                if (typeof syncNotificationToggleWithOS === 'function') syncNotificationToggleWithOS();
             }
         });
 
@@ -32489,6 +32520,7 @@ async function initApp() {
                         if (audio) safePlayAudio(audio).catch(() => {});
                     }
                     syncFirestoreOnResumeIfNeeded();
+                    if (typeof syncNotificationToggleWithOS === 'function') syncNotificationToggleWithOS();
                 }
             });
         }
@@ -34455,7 +34487,14 @@ function updateTogglesUI() {
     }
     const notifBtn = document.getElementById('account-daily-notif-btn');
     if (notifBtn) {
-        const notifEnabled = localStorage.getItem('dailyNotificationEnabled') !== 'false';
+        let notifEnabled = localStorage.getItem('dailyNotificationEnabled') !== 'false';
+        if (window.AppSigner && typeof window.AppSigner.areSystemNotificationsEnabled === 'function') {
+            try {
+                if (!window.AppSigner.areSystemNotificationsEnabled()) {
+                    notifEnabled = false;
+                }
+            } catch (e) {}
+        }
         if (notifEnabled) notifBtn.classList.add('active');
         else notifBtn.classList.remove('active');
     }
@@ -34467,7 +34506,7 @@ function updateTogglesUI() {
         } else {
             voiceExpBtn.classList.remove('active');
         }
-        voiceExpBtn.innerText = 'Voice Info';
+        voiceExpBtn.innerText = typeof t === 'function' ? t('Voice Info') : 'Voice Info';
     }
 }
 
@@ -36243,14 +36282,18 @@ async function toggleGlobalReligion(rawRel) {
     triggerCloudSync();
     if (needsLoad) {
         await new Promise(r => requestAnimationFrame(r));
-        await loadReligionData(rel);
+        try {
+            await loadReligionData(rel);
+        } catch (loadErr) {
+            console.warn('Failed to load religion data:', rel, loadErr);
+        }
     }
     updateBatchesAfterSettings();
     if (typeof showReligions === "function" && document.getElementById('library-home') && !document.getElementById('library-home').classList.contains('hidden')) {
         showReligions();
     }
     if (typeof scheduleDailyVerseNotification === 'function') {
-        scheduleDailyVerseNotification();
+        scheduleDailyVerseNotification(false);
     }
 }
 function addSelectionListeners() {
@@ -36410,6 +36453,55 @@ function getDailyNotificationVerse(targetDate = new Date()) {
     return selectedVerse;
 }
 
+let _openedNotifSettings = false;
+
+async function isOsNotificationsPermitted() {
+    if (window.AppSigner && typeof window.AppSigner.areSystemNotificationsEnabled === 'function') {
+        try {
+            if (!window.AppSigner.areSystemNotificationsEnabled()) return false;
+        } catch (e) {}
+    }
+    const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
+    if (!LocalNotifications) return true;
+    try {
+        const perm = await LocalNotifications.checkPermissions();
+        if (perm && perm.display !== 'granted') return false;
+        if (typeof LocalNotifications.areEnabled === 'function') {
+            const en = await LocalNotifications.areEnabled();
+            if (en && en.value === false) return false;
+        }
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function syncNotificationToggleWithOS() {
+    const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
+    if (!LocalNotifications && !(window.AppSigner && typeof window.AppSigner.areSystemNotificationsEnabled === 'function')) {
+        updateTogglesUI();
+        return;
+    }
+    const permitted = await isOsNotificationsPermitted();
+    if (!permitted) {
+        if (localStorage.getItem('dailyNotificationEnabled') !== 'false') {
+            localStorage.setItem('dailyNotificationEnabled', 'false');
+        }
+        updateTogglesUI();
+        return;
+    }
+    if (_openedNotifSettings) {
+        _openedNotifSettings = false;
+        localStorage.setItem('dailyNotificationEnabled', 'true');
+        updateTogglesUI();
+        await scheduleDailyVerseNotification(true);
+        showToast(t('Notifications enabled'));
+        return;
+    }
+    updateTogglesUI();
+}
+window.onAppResumeSyncNotifications = syncNotificationToggleWithOS;
+
 async function scheduleDailyVerseNotification(forceNow = false) {
     if (localStorage.getItem('dailyNotificationEnabled') === 'false') {
         return false;
@@ -36420,8 +36512,28 @@ async function scheduleDailyVerseNotification(forceNow = false) {
     try {
         const perm = await LocalNotifications.checkPermissions();
         if (perm.display !== 'granted') {
+            // Only prompt on explicit user toggle or first-time fresh boot ('prompt'), never re-prompt repeatedly on topic changes
+            const isFirstBootPrompt = !forceNow && perm.display === 'prompt' && localStorage.getItem('dailyNotificationPromptedOnce') !== 'true';
+            if (!forceNow && !isFirstBootPrompt) {
+                localStorage.setItem('dailyNotificationEnabled', 'false');
+                updateTogglesUI();
+                return false;
+            }
+            if (isFirstBootPrompt) {
+                localStorage.setItem('dailyNotificationPromptedOnce', 'true');
+            }
             const req = await LocalNotifications.requestPermissions();
             if (req.display !== 'granted') {
+                localStorage.setItem('dailyNotificationEnabled', 'false');
+                updateTogglesUI();
+                return false;
+            }
+        }
+        if (typeof LocalNotifications.areEnabled === 'function') {
+            const en = await LocalNotifications.areEnabled();
+            if (en && en.value === false) {
+                localStorage.setItem('dailyNotificationEnabled', 'false');
+                updateTogglesUI();
                 return false;
             }
         }
@@ -36448,7 +36560,7 @@ async function scheduleDailyVerseNotification(forceNow = false) {
 
         const refStr = `${verse.book} ${verse.chapter}:${verse.verse}`;
         const notifTitle = `${verse.religion || 'Daily Verse'}`;
-        const notifBody = `"${verse.text}"\n— ${refStr}`;
+        const notifBody = `"${verse.text}"\n- ${refStr}`;
 
         try {
             await LocalNotifications.cancel({ notifications: [{ id: 1001 }] });
@@ -36490,21 +36602,52 @@ async function scheduleDailyVerseNotification(forceNow = false) {
 }
 
 async function toggleDailyVerseNotification() {
-    const currentEnabled = localStorage.getItem('dailyNotificationEnabled') !== 'false';
+    const osPermittedNow = await isOsNotificationsPermitted();
+    const currentEnabled = osPermittedNow && localStorage.getItem('dailyNotificationEnabled') !== 'false';
     const newState = !currentEnabled;
-    localStorage.setItem('dailyNotificationEnabled', newState ? 'true' : 'false');
-    updateTogglesUI();
+
     if (newState) {
+        const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
+        if (LocalNotifications) {
+            let perm = null;
+            try { perm = await LocalNotifications.checkPermissions(); } catch (e) {}
+            const isSystemBlocked = perm && perm.display === 'denied';
+            if (isSystemBlocked) {
+                localStorage.setItem('dailyNotificationEnabled', 'false');
+                updateTogglesUI();
+                if (window.AppSigner && typeof window.AppSigner.openNotificationSettings === 'function') {
+                    _openedNotifSettings = true;
+                    showToast("Turn on notifications for VerseFeed in Settings", 3500);
+                    try { window.AppSigner.openNotificationSettings(); } catch (e) {}
+                } else {
+                    showToast("Allow notifications for VerseFeed in your phone Settings", 4000, true);
+                }
+                return;
+            }
+        }
+
+        localStorage.setItem('dailyNotificationEnabled', 'true');
+        updateTogglesUI();
+        const startedAt = Date.now();
         const scheduled = await scheduleDailyVerseNotification(true);
         if (scheduled || !(window.Capacitor?.Plugins?.LocalNotifications)) {
             showToast(t('Notifications enabled'));
         } else {
-            // Phone permission was denied, so flip toggle back off honestly and tell the user
             localStorage.setItem('dailyNotificationEnabled', 'false');
             updateTogglesUI();
-            showToast("Allow notifications for VerseFeed in your phone Settings", 4000, true);
+            const elapsedMs = Date.now() - startedAt;
+            // If Android returned instantly (< 350ms), the OS suppressed the popup after earlier denials: jump straight to Settings
+            if (elapsedMs < 350 && window.AppSigner && typeof window.AppSigner.openNotificationSettings === 'function') {
+                _openedNotifSettings = true;
+                showToast("Turn on notifications for VerseFeed in Settings", 3500);
+                try { window.AppSigner.openNotificationSettings(); } catch (e) {}
+            } else {
+                showToast("Notifications denied. Tap again anytime to open Settings.", 3500);
+            }
         }
     } else {
+        localStorage.setItem('dailyNotificationEnabled', 'false');
+        updateTogglesUI();
         const LocalNotifications = window.Capacitor?.Plugins?.LocalNotifications;
         if (LocalNotifications) {
             try {
@@ -37910,7 +38053,7 @@ function renderVersesList(versesArray, listElement) {
         
         const text = document.createElement('div');
         text.classList.add('verse-text');
-        let displayVerse = v.text;
+        let displayVerse = String(v.text || '');
         displayVerse = displayVerse.replace(/<span class='author-attr'>.*?<\/span>/gm, '');
         displayVerse = displayVerse.replace(/<[^>]*>?/gm, '');
         applyDynamicVerseTranslation(text, displayVerse);
@@ -38192,7 +38335,8 @@ function showReligions() {
 }
 function highlightSearchTerms(text, terms) {
     if (!text) return '';
-    if (!terms || terms.length === 0) return text;
+    const escapedText = escapeHtml(text);
+    if (!terms || terms.length === 0) return escapedText;
     
     let expandTerms = [];
     terms.forEach(t => {
@@ -38205,16 +38349,14 @@ function highlightSearchTerms(text, terms) {
     });
     
     let safeTerms = expandTerms
-        .map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .map(t => escapeHtml(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
         .filter(t => t.length > 0)
         .sort((a, b) => b.length - a.length);
         
-    if (safeTerms.length === 0) return text;
-    // Grapheme-safe Unicode regex: Never split a combining mark / matra from its base consonant!
-    // 1. (?<!\p{M}): Never match starting with an orphaned combining mark
-    // 2. \p{M}*: Encompass any trailing vowel signs / matras (e.g. Bengali ি/ী/ু, Hindi, Arabic)
+    if (safeTerms.length === 0) return escapedText;
+    // Grapheme-safe Unicode regex on already HTML-escaped text so zero XSS is possible
     const regex = new RegExp(`(?<!\\p{M})((?:${safeTerms.join('|')})\\p{M}*)`, 'giu');
-    return text.replace(regex, '<span class="search-highlight">$1</span>');
+    return escapedText.replace(regex, '<span class="search-highlight">$1</span>');
 }
 
 let searchDebounceTimeout = null;
@@ -38301,7 +38443,12 @@ async function performLibSearch() {
     resultsContainer.innerHTML = '';
     
     if (matches.length === 0) {
-        resultsContainer.innerHTML = '<div style="text-align: center; padding: 20px; opacity: 0.6;">' + (typeof t === 'function' ? t('No verses found') : 'No verses found') + '</div>';
+        const emptyDiv = document.createElement('div');
+        emptyDiv.style.textAlign = 'center';
+        emptyDiv.style.padding = '20px';
+        emptyDiv.style.opacity = '0.6';
+        emptyDiv.textContent = typeof t === 'function' ? t('No verses found') : 'No verses found';
+        resultsContainer.appendChild(emptyDiv);
         return;
     }
     
@@ -39367,7 +39514,7 @@ function handleCreditsDiagTap() {
             }
         } catch (e) { statusText = 'Error reading AdMob status'; }
         if (diagEl) {
-            diagEl.textContent = 'v3.9.218 • ' + statusText;
+            diagEl.textContent = 'v3.9.222 • ' + statusText;
             diagEl.classList.remove('hidden');
         }
     }
@@ -39673,7 +39820,8 @@ function updateRadialMenu(mouseX, mouseY) {
     });
     
     if (minDistance < 50) {
-        document.querySelector(`.radial-item[data-id="${activeRadialId}"]`).classList.add('highlighted');
+        const targetRadial = document.querySelector(`.radial-item[data-id="${activeRadialId}"]`);
+        if (targetRadial) targetRadial.classList.add('highlighted');
     } else {
         activeRadialId = null;
     }
@@ -40091,7 +40239,11 @@ function renderLanguageList(filterQuery = '') {
     );
 
     if (filtered.length === 0) {
-        container.innerHTML = `<div style="text-align: center; padding: 24px; opacity: 0.6; font-size: 0.9rem; color: var(--text-color);">No languages found matching "${filterQuery}"</div>`;
+        container.textContent = '';
+        const emptyMsg = document.createElement('div');
+        emptyMsg.style.cssText = 'text-align: center; padding: 24px; opacity: 0.6; font-size: 0.9rem; color: var(--text-color);';
+        emptyMsg.textContent = `No languages found matching "${filterQuery}"`;
+        container.appendChild(emptyMsg);
         return;
     }
 
@@ -41288,7 +41440,7 @@ function formatVerseForShare(verseObj) {
     const text = getLocalizedVerseText(verseObj);
     let ref = formatVerseRef(verseObj);
     ref = ref.replace(/^[\[\(]/, '').replace(/[\]\)]$/, '').replace(/^- /, '').trim();
-    return `"${text}"\n\n— ${ref}\n\nVerseFeed: Philosophy & Faith\n${VERSEFEED_PLAY_URL}`;
+    return `"${text}"\n\n- ${ref}\n\nVerseFeed: Philosophy & Faith\n${VERSEFEED_PLAY_URL}`;
 }
 
 async function shareTextFallback(text) {
@@ -42327,9 +42479,9 @@ function sanitizeForFirestore(obj) {
 }
 
 function getLocalState() {
-    const rawSaved = JSON.parse(localStorage.getItem('savedVerses') || '[]');
-    const compactSaved = rawSaved.map(s => {
-        if (!s) return null;
+    const rawSaved = safeJsonParse(localStorage.getItem('savedVerses'), []);
+    const compactSaved = (Array.isArray(rawSaved) ? rawSaved : []).map(s => {
+        if (!s || typeof s !== 'object') return null;
         const item = {
             book: s.book || '',
             chapter: s.chapter !== undefined && s.chapter !== null ? s.chapter : '',
@@ -42345,10 +42497,12 @@ function getLocalState() {
         return item;
     }).filter(Boolean);
 
+    const parsedAlbums = safeJsonParse(localStorage.getItem('createdAlbums'), []);
+    const parsedBookmarks = safeJsonParse(localStorage.getItem('bookMarkedVerse'), {});
     const state = {
         savedVerses: compactSaved,
-        createdAlbums: JSON.parse(localStorage.getItem('createdAlbums') || '[]'),
-        bookMarkedVerse: JSON.parse(localStorage.getItem('bookMarkedVerse') || '{}'),
+        createdAlbums: Array.isArray(parsedAlbums) ? parsedAlbums : [],
+        bookMarkedVerse: (parsedBookmarks && typeof parsedBookmarks === 'object' && !Array.isArray(parsedBookmarks)) ? parsedBookmarks : {},
         selectedVoice: localStorage.getItem('selectedVoice') || 'en_GB-alan-medium',
         ttsAnnounceSource: localStorage.getItem('ttsAnnounceSource') === 'true',
         ttsRandomVoice: localStorage.getItem('ttsRandomVoice') === 'true',
@@ -42427,10 +42581,12 @@ function applyRemoteFirestoreData(remoteData) {
             }
         }
         
-        if (remoteData.selectedVoice && selectedVoice !== remoteData.selectedVoice) {
-            selectedVoice = remoteData.selectedVoice;
-            localStorage.setItem('selectedVoice', selectedVoice);
-            if (typeof syncVoiceWheelToCurrent === 'function') syncVoiceWheelToCurrent();
+        if (remoteData.selectedVoice && typeof remoteData.selectedVoice === 'string' && selectedVoice !== remoteData.selectedVoice) {
+            if (isPremiumUser || remoteData.selectedVoice === 'en_GB-alan-medium') {
+                selectedVoice = remoteData.selectedVoice;
+                localStorage.setItem('selectedVoice', selectedVoice);
+                if (typeof syncVoiceWheelToCurrent === 'function') syncVoiceWheelToCurrent();
+            }
         }
         if (typeof remoteData.currentMusicTrack !== 'undefined') {
             localStorage.setItem('currentMusicTrack', remoteData.currentMusicTrack);
@@ -42562,7 +42718,8 @@ async function loadUserDataFromFirestore(uid) {
 
 function openUserProfileModal() {
     const user = (typeof firebase !== 'undefined' && firebase.auth) ? firebase.auth().currentUser : null;
-    const isVerifiedUser = user && (!user.providerData.some(p => p.providerId === 'password') || user.emailVerified);
+    const hasPasswordProvider = !!(user && Array.isArray(user.providerData) && user.providerData.some(p => p && p.providerId === 'password'));
+    const isVerifiedUser = !!(user && (!hasPasswordProvider || user.emailVerified));
     const isSignedIn = !!(googleUser || isVerifiedUser);
 
     if (typeof cancelNameEditMode === 'function') cancelNameEditMode();
@@ -42658,6 +42815,9 @@ function openUserProfileModal() {
     if (typeof updateTogglesUI === 'function') {
         updateTogglesUI();
     }
+    if (typeof syncNotificationToggleWithOS === 'function') {
+        syncNotificationToggleWithOS();
+    }
     
     openModal(modal);
 }
@@ -42707,7 +42867,10 @@ function confirmSignOut() {
     };
 
     if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.FirebaseAuthentication) {
-        try { window.Capacitor.Plugins.FirebaseAuthentication.signOut(); } catch(e){}
+        try {
+            const p = window.Capacitor.Plugins.FirebaseAuthentication.signOut();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch(e){}
     }
 
     if (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) {
@@ -42855,8 +43018,15 @@ function executeDeleteAccount() {
                 finalizeDeletion();
             }).catch(err => {
                 console.warn("Firebase Auth deletion warning:", err);
-                firebase.auth().signOut().catch(() => {});
-                finalizeDeletion();
+                const needsRecentLogin = err && (err.code === 'auth/requires-recent-login' || String(err.message || '').includes('CREDENTIAL_TOO_OLD_LOGIN_AGAIN'));
+                if (needsRecentLogin) {
+                    firebase.auth().signOut().catch(() => {});
+                    closeUserProfileModal();
+                    showToast('Saved data removed. Please sign in once more to finish deleting your login account.', 5500);
+                } else {
+                    firebase.auth().signOut().catch(() => {});
+                    finalizeDeletion();
+                }
             });
         } else {
             finalizeDeletion();
@@ -42869,11 +43039,20 @@ function updateUserUI() {
     const svg = document.getElementById('google-icon-svg');
     const txt = document.getElementById('google-avatar-text');
     const img = document.getElementById('google-avatar-img');
+    const guestLbl = document.getElementById('guest-settings-label');
     if (!btn || !svg || !txt) return;
     
     if (googleUser) {
+        btn.classList.remove('guest-settings-pill');
+        const userTitle = (googleUser.name || googleUser.email || 'Account');
+        btn.title = userTitle;
+        btn.setAttribute('aria-label', userTitle);
         svg.classList.add('hidden');
         svg.style.display = 'none';
+        if (guestLbl) {
+            guestLbl.classList.add('hidden');
+            guestLbl.style.display = 'none';
+        }
 
         let initial = 'U';
         if (googleUser.name && typeof googleUser.name === 'string' && googleUser.name.trim().length > 0) {
@@ -42926,8 +43105,17 @@ function updateUserUI() {
             txt.style.display = 'flex';
         }
     } else {
+        btn.classList.add('guest-settings-pill');
+        const settingsTxt = typeof t === 'function' ? t('Settings') : 'Settings';
+        btn.title = settingsTxt;
+        btn.setAttribute('aria-label', settingsTxt);
         svg.classList.remove('hidden');
         svg.style.display = 'block';
+        if (guestLbl) {
+            guestLbl.textContent = settingsTxt;
+            guestLbl.classList.remove('hidden');
+            guestLbl.style.display = 'inline';
+        }
         txt.classList.add('hidden');
         txt.style.display = 'none';
         if (img) {
@@ -43122,9 +43310,14 @@ async function initRevenueCat() {
                         window._rcLoggedInUid = String(currentUid);
                         _applyRevenueCatCustomerInfo(loginRes, false);
                     } catch (loginErr) {
-                        // Offline fallback: read RevenueCat's locally cached entitlement so Premium still works in airplane mode
+                        // Offline fallback: read RevenueCat's locally cached entitlement ONLY if it matches the current signed-in user
                         const cachedInfo = await Purchases.getCustomerInfo();
-                        _applyRevenueCatCustomerInfo(cachedInfo, false);
+                        const ci = (cachedInfo && cachedInfo.customerInfo) ? cachedInfo.customerInfo : cachedInfo;
+                        if (ci && ci.originalAppUserId && String(ci.originalAppUserId) === String(currentUid)) {
+                            _applyRevenueCatCustomerInfo(cachedInfo, false);
+                        } else {
+                            _setVerifiedPremium(false);
+                        }
                     }
                 } else {
                     const customerInfo = await Purchases.getCustomerInfo();
@@ -43279,15 +43472,15 @@ function renderPremiumPackages() {
     container.innerHTML = `
         <div class="premium-plans-grid">
             <div class="premium-plan-card ${selectedPlanType === 'annual' ? 'selected' : ''}" onclick="selectPremiumPlan('annual')">
-                <span class="plan-badge">${saveBadge}</span>
-                <span class="plan-name">${annualLabel}</span>
-                <span class="plan-price">${annualPrice}</span>
-                <span class="plan-subtext">${annualPerMonth}${billedYearly}</span>
+                <span class="plan-badge">${escapeHtml(saveBadge)}</span>
+                <span class="plan-name">${escapeHtml(annualLabel)}</span>
+                <span class="plan-price">${escapeHtml(annualPrice)}</span>
+                <span class="plan-subtext">${escapeHtml(annualPerMonth)}${escapeHtml(billedYearly)}</span>
             </div>
             <div class="premium-plan-card ${selectedPlanType === 'monthly' ? 'selected' : ''}" onclick="selectPremiumPlan('monthly')">
-                <span class="plan-name">${monthlyLabel}</span>
-                <span class="plan-price">${monthlyPrice}</span>
-                <span class="plan-subtext">${perMonth}</span>
+                <span class="plan-name">${escapeHtml(monthlyLabel)}</span>
+                <span class="plan-price">${escapeHtml(monthlyPrice)}</span>
+                <span class="plan-subtext">${escapeHtml(perMonth)}</span>
             </div>
         </div>
     `;
@@ -43335,7 +43528,12 @@ async function handlePremiumSubscribeClick(e) {
                 try {
                     await Purchases.logIn({ appUserID: String(currentUid) });
                     window._rcLoggedInUid = String(currentUid);
-                } catch (loginErr) {}
+                } catch (loginErr) {
+                    if (typeof showToast === 'function') {
+                        showToast("Could not link your account to Google Play. Check internet and try again.", 4000);
+                    }
+                    return;
+                }
             }
 
             // Try fetching offerings if not yet cached
@@ -43385,7 +43583,7 @@ async function handlePremiumSubscribeClick(e) {
                         return;
                     } else {
                         if (typeof showToast === 'function') {
-                            showToast("Payment pending — Premium unlocks automatically once Google Play confirms", 4500);
+                            showToast("Payment pending. Premium unlocks automatically once Google Play confirms.", 4500);
                         }
                         return;
                     }
@@ -43414,7 +43612,7 @@ async function handlePremiumSubscribeClick(e) {
             // User cancelled — close Google Play sheet once and do nothing
         } else if (isPending) {
             if (typeof showToast === 'function') {
-                showToast("Payment pending — Premium unlocks automatically once Google Play confirms", 4500);
+                showToast("Payment pending. Premium unlocks automatically once Google Play confirms.", 4500);
             }
         } else {
             console.error("Purchase error:", e);

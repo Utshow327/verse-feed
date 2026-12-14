@@ -1,0 +1,247 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures
+// for the VerseFeed application (Firebase project: religionapp-38998):
+//
+// Collection: users
+// Document ID: {userId} (MUST match request.auth.uid; private per-user sync state)
+// Access Pattern:
+//   - Single-document get / onSnapshot by owner only (list is strictly denied)
+//   - Create & update via set(payload, { merge: true }) by owner only
+//   - Delete by owner only during in-app account deletion
+//   - No subcollections, no public reads, no client-controlled role/premium fields
+//
+// Required Fields (written on every sync by getLocalState()):
+//   - savedVerses: list of maps (required, max 2500 items; boundary items validated
+//     as maps with <= 20 keys and bounded field lengths) - user's bookmarked verses
+//   - createdAlbums: list of strings (required, max 100 items; boundary items <= 100
+//     chars) - user's custom bookmark folders
+//   - bookMarkedVerse: map (required, max 500 keys) - per-book reading position map
+//   - selectedVoice: string (required, 1..100 chars) - selected TTS voice identifier
+//   - ttsAnnounceSource: bool (required) - whether TTS announces verse source
+//   - ttsRandomVoice: bool (required) - whether TTS randomizes voices
+//   - updatedAt: int or float (required, > 0 and <= 9999999999999) - client sync epoch ms
+//
+// Optional Current Fields:
+//   - globalSelectedRels: list of strings (optional, max 20 items; boundary items
+//     1..50 chars) - user's chosen traditions/topics
+//
+// Optional Legacy Fields (preserved on existing docs during { merge: true } updates):
+//   - seenVersesHistory: list of strings (optional, max 2000 items; boundary items
+//     <= 300 chars) - legacy synced feed history signatures
+//   - currentMusicTrack: string (<= 100 chars), int/float (-1..1000), or null
+//     (optional) - legacy synced ambient music track index/name
+//   - musicVolume: int/float (0..100), string (<= 20 chars), or null
+//     (optional) - legacy synced ambient music volume
+//
+// Security Guarantees:
+//   - Default deny on all other collections and all subcollections.
+//   - Premium status, admin roles, and permissions are NEVER stored in or read
+//     from Firestore; any unknown keys (e.g., isPremium, isAdmin, role) are rejected.
+//   - Both create and update invoke isValidUser(request.resource.data) identically
+//     to eliminate Update Bypass vulnerabilities.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path {userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify uid field, if ever present, matches the caller on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify uid field, if ever present, is immutable on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Explicit CEL numeric type check (int or float)
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    // Validate all required top-level fields exist in the resulting document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate only explicitly allowlisted top-level fields exist (anti-schema-pollution)
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate string type and bounded length (anti-DoS / storage abuse)
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate list type and maximum item count
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    // Validate map type and maximum key count
+    function isValidBoundedMap(mapVal, maxKeys) {
+      return mapVal is map && mapVal.keys().size() <= maxKeys;
+    }
+
+    // ===============================================================
+    // Domain Validators (Called identically on BOTH create and update)
+    // ===============================================================
+
+    // Validate an individual saved verse map entry (boundary inspection)
+    function isValidSavedVerseItem(item) {
+      return item is map &&
+        item.keys().size() <= 20 &&
+        (!('book' in item) || isValidString(item.book, 0, 300)) &&
+        (!('chapter' in item) || isValidString(item.chapter, 0, 100) || isNumber(item.chapter)) &&
+        (!('verse' in item) || isValidString(item.verse, 0, 100) || isNumber(item.verse)) &&
+        (!('religion' in item) || isValidString(item.religion, 0, 100)) &&
+        (!('album' in item) || isValidString(item.album, 0, 100)) &&
+        (!('text' in item) || isValidString(item.text, 0, 20000));
+    }
+
+    // Validate savedVerses list length and first/last element structure
+    function isValidSavedVerses(listVal) {
+      return isValidList(listVal, 2500) &&
+        (listVal.size() == 0 || (
+          isValidSavedVerseItem(listVal[0]) &&
+          isValidSavedVerseItem(listVal[listVal.size() - 1])
+        ));
+    }
+
+    // Validate createdAlbums list length and first/last element string bounds
+    function isValidCreatedAlbums(listVal) {
+      return isValidList(listVal, 100) &&
+        (listVal.size() == 0 || (
+          isValidString(listVal[0], 0, 100) &&
+          isValidString(listVal[listVal.size() - 1], 0, 100)
+        ));
+    }
+
+    // Validate optional globalSelectedRels list
+    function isValidGlobalSelectedRels(data) {
+      return !('globalSelectedRels' in data) || (
+        isValidList(data.globalSelectedRels, 20) &&
+        (data.globalSelectedRels.size() == 0 || (
+          isValidString(data.globalSelectedRels[0], 1, 50) &&
+          isValidString(data.globalSelectedRels[data.globalSelectedRels.size() - 1], 1, 50)
+        ))
+      );
+    }
+
+    // Validate optional legacy seenVersesHistory list
+    function isValidSeenVersesHistory(data) {
+      return !('seenVersesHistory' in data) || (
+        isValidList(data.seenVersesHistory, 2000) &&
+        (data.seenVersesHistory.size() == 0 || (
+          isValidString(data.seenVersesHistory[0], 0, 300) &&
+          isValidString(data.seenVersesHistory[data.seenVersesHistory.size() - 1], 0, 300)
+        ))
+      );
+    }
+
+    // Validate optional legacy currentMusicTrack field
+    function isValidCurrentMusicTrack(data) {
+      return !('currentMusicTrack' in data) ||
+        data.currentMusicTrack == null ||
+        isValidString(data.currentMusicTrack, 0, 100) ||
+        (isNumber(data.currentMusicTrack) && data.currentMusicTrack >= -1 && data.currentMusicTrack <= 1000);
+    }
+
+    // Validate optional legacy musicVolume field
+    function isValidMusicVolume(data) {
+      return !('musicVolume' in data) ||
+        data.musicVolume == null ||
+        (isNumber(data.musicVolume) && data.musicVolume >= 0 && data.musicVolume <= 100) ||
+        isValidString(data.musicVolume, 0, 20);
+    }
+
+    // Complete schema, type, and size validator for users/{userId}
+    function isValidUser(data) {
+      return hasOnlyAllowedFields([
+          'savedVerses',
+          'createdAlbums',
+          'bookMarkedVerse',
+          'selectedVoice',
+          'ttsAnnounceSource',
+          'ttsRandomVoice',
+          'updatedAt',
+          'globalSelectedRels',
+          'seenVersesHistory',
+          'currentMusicTrack',
+          'musicVolume'
+        ]) &&
+        hasRequiredFields([
+          'savedVerses',
+          'createdAlbums',
+          'bookMarkedVerse',
+          'selectedVoice',
+          'ttsAnnounceSource',
+          'ttsRandomVoice',
+          'updatedAt'
+        ]) &&
+        isValidSavedVerses(data.savedVerses) &&
+        isValidCreatedAlbums(data.createdAlbums) &&
+        isValidBoundedMap(data.bookMarkedVerse, 500) &&
+        isValidString(data.selectedVoice, 1, 100) &&
+        data.ttsAnnounceSource is bool &&
+        data.ttsRandomVoice is bool &&
+        isNumber(data.updatedAt) && data.updatedAt > 0 && data.updatedAt <= 9999999999999 &&
+        isValidGlobalSelectedRels(data) &&
+        isValidSeenVersesHistory(data) &&
+        isValidCurrentMusicTrack(data) &&
+        isValidMusicVolume(data);
+    }
+
+    // ===============================================================
+    // Default Deny Rule (All unmatched collections and subcollections)
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Collection: users/{userId}
+    // ===============================================================
+
+    match /users/{userId} {
+      // Owner-only single document read (get & document onSnapshot)
+      allow get: if isOwner(userId);
+
+      // Explicitly deny collection listing to prevent user enumeration
+      allow list: if false;
+
+      // Owner-only create with strict schema, type, and size validation
+      allow create: if isOwner(userId) && uidUnchanged() && isValidUser(request.resource.data);
+
+      // Owner-only update with identical validation (zero Update Bypass)
+      allow update: if isOwner(userId) && uidNotModified() && isValidUser(request.resource.data);
+
+      // Owner-only delete for in-app account deletion
+      allow delete: if isOwner(userId);
+    }
+  }
+}
